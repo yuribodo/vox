@@ -2,7 +2,6 @@ package asr
 
 import (
 	"context"
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"time"
@@ -58,7 +57,8 @@ func (i instrumented) Transcribe(ctx context.Context, request Request) (Result, 
 			attribute.String(telemetry.AttrGenAIOutputType, "text"),
 			attribute.String(telemetry.AttrASRLanguage, i.info.Language),
 			attribute.Bool(telemetry.AttrASRVAD, i.info.VAD),
-			attribute.Bool(telemetry.AttrASRContextPrompt, request.HotwordsPath != ""),
+			attribute.Bool(telemetry.AttrASRContextPrompt, request.Prompt != "" || request.HotwordsPath != ""),
+			attribute.Bool(telemetry.AttrASRVocabulary, request.HotwordsPath != ""),
 		),
 	)
 	defer span.End()
@@ -78,26 +78,9 @@ func (i instrumented) Transcribe(ctx context.Context, request Request) (Result, 
 		attribute.Int(telemetry.AttrTranscriptWords, len(strings.Fields(result.Text))),
 	)
 	if telemetry.CaptureContent(ctx) {
-		span.SetAttributes(attribute.String(telemetry.AttrGenAIOutputMessages, outputMessages(result.Text)))
+		span.SetAttributes(attribute.String(telemetry.AttrGenAIOutputMessages, telemetry.Messages("assistant", result.Text, "stop")))
 	}
 	return result, nil
 }
 
-// outputMessages renders the transcript in the gen_ai.output.messages shape.
-func outputMessages(text string) string {
-	type part struct {
-		Type    string `json:"type"`
-		Content string `json:"content"`
-	}
-	type message struct {
-		Role         string `json:"role"`
-		Parts        []part `json:"parts"`
-		FinishReason string `json:"finish_reason"`
-	}
-	data, _ := json.Marshal([]message{{Role: "assistant", Parts: []part{{Type: "text", Content: text}}, FinishReason: "stop"}})
-	return string(data)
-}
-
-func milliseconds(duration time.Duration) float64 {
-	return float64(duration.Microseconds()) / 1000
-}
+func milliseconds(duration time.Duration) float64 { return telemetry.Milliseconds(duration) }

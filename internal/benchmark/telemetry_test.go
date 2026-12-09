@@ -31,7 +31,7 @@ func TestRunRecordsEvaluationEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := Manifest{Samples: []Sample{{ID: "private-name", Category: "code", Audio: audio, Expected: "run go test", RequiredTerms: []string{"go"}}}}
-	Run(context.Background(), fixedTranscriber("run go tests"), manifest)
+	Run(context.Background(), fixedTranscriber("run go tests"), nil, manifest)
 
 	var sample tracetest.SpanStub
 	for _, span := range exporter.GetSpans() {

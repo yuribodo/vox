@@ -7,12 +7,29 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Developer-tuned dictation: a developer initial prompt, user vocabulary and
+  replacement files, deterministic filler and repetition cleanup, optional
+  local polish with S1-mini by Superwhisper (`make fetch-llm`), and an optional
+  developer fine-tune (`make finetune`).
+- Warm models: `vox warm` keeps whisper-server and llama-server loaded between
+  dictations and stops them after `VOX_WARM_IDLE` idle minutes. Whisper stays
+  warm when llama-server fails to load, supervisor errors go to `warm.log`, and
+  a failed supervisor is not relaunched for 10 minutes.
 - Optional OpenTelemetry tracing. `VOX_TELEMETRY=otlp` exports one trace per
   dictation over OTLP/HTTP to the endpoint you choose, with whisper.cpp
   inference described by the GenAI semantic conventions and benchmark
   results as `gen_ai.evaluation.result` events. Off by default; transcript
   text and the destination window are a separate opt-in
   (`VOX_TELEMETRY_CAPTURE_CONTENT=true`). `vox doctor` reports the setting.
+
+### Security
+
+- Warm servers use a validated private runtime directory, a loopback port
+  behind a random token, and a private Unix socket; warm state is validated
+  instead of trusted, server URLs are redacted from logs, and server process
+  groups are always reaped.
+- The polish prompt is passed in a private file instead of process arguments,
+  and server and polish output are reduced to a single line before insertion.
 
 ### Fixed
 

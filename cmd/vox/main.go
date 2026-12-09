@@ -7,21 +7,27 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/yuribodo/vox/internal/asr"
 	"github.com/yuribodo/vox/internal/benchmark"
+	"github.com/yuribodo/vox/internal/polish"
 	"github.com/yuribodo/vox/internal/record"
 	"github.com/yuribodo/vox/internal/telemetry"
 	voxtmux "github.com/yuribodo/vox/internal/tmux"
 	"github.com/yuribodo/vox/internal/toggle"
+	"github.com/yuribodo/vox/internal/warm"
 )
 
 const version = "0.1.0"
@@ -105,6 +111,8 @@ func run(ctx context.Context, args []string) error {
 		return toggleCommand(ctx, root, args[1:])
 	case "cancel":
 		return cancelCommand(ctx, args[1:])
+	case "warm":
+		return warmCommand(ctx, root)
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
@@ -222,11 +230,15 @@ func benchmarkCommand(ctx context.Context, root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	transcriber, err := newTranscriber(root)
+	transcriber, err := newWhisper(root)
 	if err != nil {
 		return err
 	}
-	report := benchmark.Run(ctx, transcriber, manifest)
+	polished, err := newTranscriber(root)
+	if err != nil {
+		return err
+	}
+	report := benchmark.Run(ctx, transcriber, polished, manifest)
 	outputPath := *reportPath
 	if outputPath == "" {
 		outputPath = filepath.Join(root, "artifacts", "whisper-benchmark-report.md")
@@ -306,6 +318,14 @@ func toggleCommand(ctx context.Context, root string, args []string) error {
 	}
 	if state == "recording" {
 		fmt.Fprintln(os.Stderr, "Recording… invoke toggle again to stop.")
+		// Load the models while the user speaks.
+		if executable, err := os.Executable(); err == nil && os.Getenv("VOX_WARM") != "0" {
+			if err := warmConfig(root).Check(); err != nil {
+				fmt.Fprintln(os.Stderr, "vox: warm servers:", err)
+			} else if err := warm.Start(toggle.DefaultStateDir(), executable); err != nil {
+				fmt.Fprintln(os.Stderr, "vox: warm servers:", err)
+			}
+		}
 	}
 	if state == "inserted" {
 		fmt.Fprintln(os.Stderr, "Transcription inserted without submitting.")
@@ -331,13 +351,97 @@ func cancelCommand(ctx context.Context, args []string) error {
 	return nil
 }
 
+// newTranscriber is Whisper plus the developer prompt, user vocabulary and
+// replacements, and the local LLM polish when its runtime is installed.
 func newTranscriber(root string) (asr.Transcriber, error) {
+	warn := func(err error) { fmt.Fprintf(os.Stderr, "vox: %v; falling back\n", err) }
+	dir := toggle.DefaultStateDir()
+	whisperConfig := asr.DefaultWhisperCPPConfig(root)
+	whisperConfig.Warn = warn
+	whisperConfig.Server = func(ctx context.Context) string {
+		// A short recording can stop before the servers finish loading. Wait
+		// rather than fall back: the CLI cannot fit beside them in 4 GiB VRAM.
+		started := time.Now()
+		url := ""
+		if state, ok := warm.Ready(ctx, dir, 30*time.Second); ok {
+			url = state.WhisperURL()
+		}
+		telemetry.RecordWarm(ctx, url != "", time.Since(started))
+		return url
+	}
+	whisper, err := asr.NewWhisperCPP(whisperConfig)
+	if err != nil {
+		return nil, err
+	}
+	llm := polish.DefaultLLM(root)
+	if llm != nil {
+		llm.Warn = warn
+		llm.Server = func(ctx context.Context) *http.Client {
+			started := time.Now()
+			var client *http.Client
+			if state, ok := warm.Ready(ctx, dir, 0); ok && state.LLMSocket != "" {
+				client = warm.UnixClient(state.LLMSocket)
+			}
+			telemetry.RecordWarm(ctx, client != nil, time.Since(started))
+			return client
+		}
+	}
+	config := polish.ConfigDir()
+	// A typo in the user's rules must not block recording; keep the defaults.
+	rules, err := polish.LoadRules(filepath.Join(config, "replacements.txt"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "vox: %v; using only the default replacements\n", err)
+		rules = nil
+	}
+	return polish.Transcriber{
+		Inner:          asr.Instrument(whisper, whisperConfig.ModelInfo()),
+		VocabularyPath: filepath.Join(config, "vocabulary.txt"),
+		Rules:          slices.Concat(polish.DefaultRules, rules),
+		LLM:            llm,
+		Warn:           func(err error) { fmt.Fprintf(os.Stderr, "vox: %v; using the Whisper text\n", err) },
+	}, nil
+}
+
+// newWhisper is plain Whisper without the developer prompt or polish, for the
+// benchmark's raw modes.
+func newWhisper(root string) (asr.Transcriber, error) {
 	config := asr.DefaultWhisperCPPConfig(root)
 	whisper, err := asr.NewWhisperCPP(config)
 	if err != nil {
 		return nil, err
 	}
 	return asr.Instrument(whisper, config.ModelInfo()), nil
+}
+
+// warmCommand is the detached supervisor started by the first recording.
+func warmCommand(ctx context.Context, root string) error {
+	config := warmConfig(root)
+	if err := config.Check(); err != nil {
+		return err
+	}
+	return warm.Serve(ctx, config)
+}
+
+func warmConfig(root string) warm.Config {
+	whisper := asr.DefaultWhisperCPPConfig(root)
+	config := warm.Config{
+		Dir:           toggle.DefaultStateDir(),
+		WhisperServer: filepath.Join(filepath.Dir(whisper.Binary), "whisper-server"),
+		WhisperModel:  whisper.Model,
+		VADModel:      whisper.VADModel,
+		Language:      whisper.Language,
+		Idle:          10 * time.Minute,
+	}
+	if minutes, err := strconv.Atoi(os.Getenv("VOX_WARM_IDLE")); err == nil && minutes > 0 {
+		config.Idle = time.Duration(minutes) * time.Minute
+	}
+	if llm := polish.DefaultLLM(root); llm != nil {
+		server := filepath.Join(filepath.Dir(llm.Binary), "llama-server")
+		if _, err := os.Stat(server); err == nil {
+			config.LlamaServer, config.LLMModel = server, llm.Model
+		}
+	}
+	return config
 }
 
 // destinationAttributes describes where a desktop dictation goes. The desktop

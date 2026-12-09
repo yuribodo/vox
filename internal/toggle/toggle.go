@@ -140,7 +140,7 @@ func (t Toggle) start(ctx context.Context, statePath string, destination State) 
 		telemetry.Fail(ctx, span, "recording_start_failed", err)
 		span.End()
 	}()
-	if err := ensurePrivateDir(filepath.Dir(statePath)); err != nil {
+	if err := EnsurePrivateDir(filepath.Dir(statePath)); err != nil {
 		return "", err
 	}
 	stateFile, err := os.OpenFile(statePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -408,7 +408,9 @@ func readState(path, stateDir string) (State, error) {
 	return state, nil
 }
 
-func ensurePrivateDir(path string) error {
+// EnsurePrivateDir creates path if needed and accepts it only as a real
+// directory owned by the current user, then enforces mode 0700.
+func EnsurePrivateDir(path string) error {
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		return fmt.Errorf("create private runtime directory: %w", err)
 	}

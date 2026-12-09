@@ -12,6 +12,7 @@ const (
 	AttrGenAIProviderName   = "gen_ai.provider.name"
 	AttrGenAIRequestModel   = "gen_ai.request.model"
 	AttrGenAIOutputType     = "gen_ai.output.type"
+	AttrGenAIInputMessages  = "gen_ai.input.messages"  // content capture only
 	AttrGenAIOutputMessages = "gen_ai.output.messages" // content capture only
 
 	// gen_ai.evaluation.result events, emitted by `vox benchmark`.
@@ -31,12 +32,23 @@ const (
 	AttrASRLanguage       = "vox.asr.language"
 	AttrASRVAD            = "vox.asr.vad"
 	AttrASRContextPrompt  = "vox.asr.context_prompt"
+	AttrASRVocabulary     = "vox.asr.vocabulary"
 	AttrASRLatencyMS      = "vox.asr.latency_ms"
 	AttrASRModelLoadMS    = "vox.asr.model_load_ms"
 	AttrASRInferenceMS    = "vox.asr.inference_ms"
 	AttrASRRealTimeFactor = "vox.asr.real_time_factor"
 	AttrTranscriptChars   = "vox.transcript.characters"
 	AttrTranscriptWords   = "vox.transcript.words"
+
+	// Warm servers (whisper-server, llama-server) kept loaded between dictations.
+	AttrWarmUsed   = "vox.warm.used"
+	AttrWarmWaitMS = "vox.warm.wait_ms"
+
+	// The local LLM polish pass.
+	AttrPolishLatencyMS   = "vox.polish.latency_ms"
+	AttrPolishInputWords  = "vox.polish.input_words"
+	AttrPolishOutputWords = "vox.polish.output_words"
+	AttrPolishAccepted    = "vox.polish.accepted"
 
 	AttrBenchmarkSamples  = "vox.benchmark.samples"
 	AttrBenchmarkSampleID = "vox.benchmark.sample.id" // content capture only
