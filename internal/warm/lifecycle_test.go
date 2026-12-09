@@ -2,6 +2,7 @@ package warm
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -125,7 +126,52 @@ func assertStopped(t *testing.T, config Config, pids []int) {
 
 func TestServeStopsServerGroupOnCancel(t *testing.T) {
 	config, pids := fakeConfig(t, "serve")
+	// A manual "vox warm" that loads clears an earlier failure.
+	recordFailure(config.Dir, errors.New("earlier failure"), true)
 	assertStopped(t, config, serveUntilReadyThenCancel(t, config, pids))
+	if _, err := os.Lstat(failedPath(config.Dir)); err == nil {
+		t.Error("loading and cancelling must leave no warm.failed")
+	}
+}
+
+// fakeLlama is a llama-server that exits at once or never answers.
+const fakeLlama = `#!/bin/sh
+echo $$ > "$FAKE_LLAMA_PID"
+if [ "$FAKE_LLAMA" = exit ]; then exit 1; fi
+exec sleep 1000
+`
+
+func TestServeGoesOnWithoutLlamaServerThatFails(t *testing.T) {
+	previous := loadTimeout
+	loadTimeout = 4 * time.Second
+	defer func() { loadTimeout = previous }()
+	for _, mode := range []string{"exit", "hang"} {
+		t.Run(mode, func(t *testing.T) {
+			config, pids := fakeConfig(t, "serve")
+			config.LlamaServer = filepath.Join(t.TempDir(), "llama-server")
+			config.LLMModel = "model.gguf"
+			if err := os.WriteFile(config.LlamaServer, []byte(fakeLlama), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			llamaPID := filepath.Join(t.TempDir(), "llama.pid")
+			t.Setenv("FAKE_LLAMA", mode)
+			t.Setenv("FAKE_LLAMA_PID", llamaPID)
+			// serveUntilReadyThenCancel requires a ready state without llm_socket.
+			children := serveUntilReadyThenCancel(t, config, pids)
+			data, err := os.ReadFile(llamaPID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertStopped(t, config, append(children, pid))
+			if log, _ := os.ReadFile(logPath(config.Dir)); !strings.Contains(string(log), "continuing without it") {
+				t.Errorf("warm.log = %q", log)
+			}
+		})
+	}
 }
 
 func TestServeKillsServerThatIgnoresSIGTERM(t *testing.T) {
@@ -187,5 +233,31 @@ func TestServeReportsServerThatExitsWhileLoading(t *testing.T) {
 	}
 	if _, err := os.Lstat(statePath(config.Dir)); err == nil {
 		t.Error("warm.json must be removed on exit")
+	}
+	// Start runs the supervisor without a terminal: the error goes to warm.log.
+	if log, _ := os.ReadFile(logPath(config.Dir)); !strings.Contains(string(log), "exited while loading") {
+		t.Errorf("warm.log = %q", log)
+	}
+	// Later dictations neither relaunch the supervisor nor wait for it.
+	if err := Start(config.Dir, "/nonexistent/vox"); err == nil || !strings.Contains(err.Error(), "retried after") {
+		t.Fatalf("Start during backoff = %v", err)
+	}
+	holdLock(t, config.Dir)
+	if err := writeState(config.Dir, State{PID: os.Getpid(), Port: 1, Token: testToken}); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if _, ok := Ready(context.Background(), config.Dir, 5*time.Second); ok || time.Since(started) > time.Second {
+		t.Fatal("Ready must not wait during backoff")
+	}
+	old := time.Now().Add(-failBackoff - time.Minute)
+	if err := os.Chtimes(failedPath(config.Dir), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(statePath(config.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Start(config.Dir, "/nonexistent/vox"); err == nil || strings.Contains(err.Error(), "retried after") {
+		t.Fatalf("Start after backoff must relaunch, got %v", err)
 	}
 }

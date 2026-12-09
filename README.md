@@ -402,7 +402,11 @@ Both stay on this machine. whisper-server listens only on `127.0.0.1` behind
 a random path token stored in the private runtime directory, because it has
 permissive CORS and a model-loading route; llama-server uses a Unix socket in
 the same `0700` directory. If a server is unavailable, Vox runs the one-shot
-binaries as before. whisper-server is built by `make fetch-whisper`: if you
+binaries as before. If llama-server fails to load, whisper-server stays warm
+and polish runs one-shot. If the warm servers fail, the reason is appended to
+`warm.log` in the runtime directory, and Vox uses the one-shot binaries for
+the next 10 minutes instead of retrying on every dictation (delete
+`warm.failed` there to retry sooner). whisper-server is built by `make fetch-whisper`: if you
 prepared Vox before warm models existed, run it again, otherwise Vox prints a
 notice and keeps using the one-shot binaries.
 

@@ -12,7 +12,9 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   local polish with S1-mini by Superwhisper (`make fetch-llm`), and an optional
   developer fine-tune (`make finetune`).
 - Warm models: `vox warm` keeps whisper-server and llama-server loaded between
-  dictations and stops them after `VOX_WARM_IDLE` idle minutes.
+  dictations and stops them after `VOX_WARM_IDLE` idle minutes. Whisper stays
+  warm when llama-server fails to load, supervisor errors go to `warm.log`, and
+  a failed supervisor is not relaunched for 10 minutes.
 
 ### Security
 

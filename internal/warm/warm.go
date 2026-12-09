@@ -77,15 +77,30 @@ func (c Config) Check() error {
 func statePath(dir string) string { return filepath.Join(dir, "warm.json") }
 func usedPath(dir string) string  { return filepath.Join(dir, "warm.used") }
 func lockPath(dir string) string  { return filepath.Join(dir, "warm.lock") }
+func logPath(dir string) string   { return filepath.Join(dir, "warm.log") }
+
+// failedPath marks a supervisor that failed. Until failBackoff has passed,
+// Start launches no new one and Ready does not wait, so a server that cannot
+// load costs one attempt rather than a wait on every dictation.
+func failedPath(dir string) string { return filepath.Join(dir, "warm.failed") }
+
+var failBackoff = 10 * time.Minute
 
 func llmSocketPath(dir string) string { return filepath.Join(dir, "llm.sock") }
 
 // Serve runs the supervisor until the servers are idle for cfg.Idle. It
 // returns at once when another supervisor already holds the lock.
-func Serve(ctx context.Context, cfg Config) error {
+func Serve(ctx context.Context, cfg Config) (err error) {
 	if err := toggle.EnsurePrivateDir(cfg.Dir); err != nil {
 		return err
 	}
+	// Start runs the supervisor without a terminal, so keep its error.
+	supervising := false
+	defer func() {
+		if err != nil {
+			recordFailure(cfg.Dir, err, supervising && ctx.Err() == nil)
+		}
+	}()
 	if err := cfg.Check(); err != nil {
 		return err
 	}
@@ -97,6 +112,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	if !lockExclusive(lock) {
 		return nil
 	}
+	supervising = true
 
 	token := make([]byte, 16)
 	if _, err := rand.Read(token); err != nil {
@@ -114,13 +130,13 @@ func Serve(ctx context.Context, cfg Config) error {
 	if err := os.MkdirAll(public, 0o700); err != nil {
 		return err
 	}
-	logFile, err := os.OpenFile(filepath.Join(cfg.Dir, "warm.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	logFile, err := os.OpenFile(logPath(cfg.Dir), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
 	defer logFile.Close()
 
-	var children []child
+	var children []*child
 	defer func() {
 		stopChildren(children)
 		_ = os.Remove(statePath(cfg.Dir))
@@ -129,56 +145,75 @@ func Serve(ctx context.Context, cfg Config) error {
 			_ = os.Remove(state.LLMSocket)
 		}
 	}()
-	exited := make(chan error, 2) // one slot per child, so senders never block
-	start := func(binary string, args ...string) error {
+	start := func(name, binary string, args ...string) (*child, error) {
 		cmd := exec.Command(binary, args...)
 		cmd.Stderr = logFile // stdout may echo transcripts; never keep it
 		cmd.SysProcAttr = serverProcAttr()
 		if err := cmd.Start(); err != nil {
-			return err
+			return nil, fmt.Errorf("start %s: %w", name, err)
 		}
-		c := child{cmd: cmd, done: make(chan struct{})}
+		c := &child{name: name, cmd: cmd, done: make(chan struct{})}
 		children = append(children, c)
 		go func() {
-			err := cmd.Wait() // the only Wait for this child
+			c.err = cmd.Wait() // the only Wait for this child
 			close(c.done)
-			exited <- err
 		}()
-		return nil
+		return c, nil
 	}
-	if err := start(cfg.WhisperServer, "-m", cfg.WhisperModel, "--vad", "-vm", cfg.VADModel, "-l", cfg.Language,
-		"--host", "127.0.0.1", "--port", strconv.Itoa(port), "--request-path", prefix, "--public", public); err != nil {
-		return fmt.Errorf("start whisper-server: %w", err)
+	whisper, err := start("whisper-server", cfg.WhisperServer, "-m", cfg.WhisperModel, "--vad", "-vm", cfg.VADModel,
+		"-l", cfg.Language, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--request-path", prefix, "--public", public)
+	if err != nil {
+		return err
 	}
+	var llama *child
 	if cfg.LlamaServer != "" && cfg.LLMModel != "" {
 		state.LLMSocket = llmSocketPath(cfg.Dir)
 		_ = os.Remove(state.LLMSocket)
 		// Same VRAM-safe sizing as the one-shot polish; a Unix socket keeps it private.
-		if err := start(cfg.LlamaServer, "-m", cfg.LLMModel, "--host", state.LLMSocket, "--port", "1",
+		if llama, err = start("llama-server", cfg.LlamaServer, "-m", cfg.LLMModel, "--host", state.LLMSocket, "--port", "1",
 			"-fitt", "256", "-c", "2048", "-b", "512", "-ub", "256", "-np", "1", "--no-webui"); err != nil {
-			return fmt.Errorf("start llama-server: %w", err)
+			return err
 		}
 	}
 	if err := writeState(cfg.Dir, state); err != nil {
 		return err
 	}
-	if err := waitHealthy(ctx, state, children[0].cmd.Process.Pid, exited); err != nil {
+	llmReady, err := waitHealthy(ctx, state, whisper, llama)
+	if err != nil {
 		return err
+	}
+	// Warm Whisper alone still saves most of the time; polish runs one-shot.
+	dropLlama := llama != nil && !llmReady
+	if dropLlama {
+		fmt.Fprintln(logFile, "vox warm: llama-server did not become ready; continuing without it")
+		state.LLMSocket = ""
 	}
 	state.Ready = true
 	if err := writeState(cfg.Dir, state); err != nil {
 		return err
 	}
+	_ = os.Remove(failedPath(cfg.Dir))
 	Touch(cfg.Dir)
+	if dropLlama {
+		stopChildren([]*child{llama})
+		children, llama = []*child{whisper}, nil
+		_ = os.Remove(llmSocketPath(cfg.Dir))
+	}
 
+	var llamaDone <-chan struct{}
+	if llama != nil {
+		llamaDone = llama.done
+	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case err := <-exited:
-			return fmt.Errorf("warm server exited: %v", err)
+		case <-whisper.done:
+			return fmt.Errorf("whisper-server exited: %v", whisper.err)
+		case <-llamaDone:
+			return fmt.Errorf("llama-server exited: %v", llama.err)
 		case <-ticker.C:
 			info, err := os.Stat(usedPath(cfg.Dir))
 			if err != nil || time.Since(info.ModTime()) > cfg.Idle {
@@ -189,8 +224,10 @@ func Serve(ctx context.Context, cfg Config) error {
 }
 
 type child struct {
+	name string
 	cmd  *exec.Cmd
 	done chan struct{} // closed once the child has been reaped
+	err  error         // Wait's result, set before done is closed
 }
 
 // killGrace is how long children get to exit after SIGTERM before SIGKILL.
@@ -200,7 +237,7 @@ var killGrace = 5 * time.Second
 // after killGrace, and returns once every child has been reaped. Each group
 // gets SIGKILL even when its leader exited in time, so nothing a server
 // spawned outlives it.
-func stopChildren(children []child) {
+func stopChildren(children []*child) {
 	for _, c := range children {
 		signalGroup(c, syscall.SIGTERM)
 	}
@@ -224,36 +261,52 @@ func stopChildren(children []child) {
 // was reaped: the kernel does not reuse a group ID while any member is alive,
 // and an empty group fails with ESRCH, which is ignored. Callers signal only
 // right after the leader exits, never a group reaped long ago.
-func signalGroup(c child, signal syscall.Signal) {
+func signalGroup(c *child, signal syscall.Signal) {
 	_ = syscall.Kill(-c.cmd.Process.Pid, signal)
 }
 
-func waitHealthy(ctx context.Context, state State, whisperPID int, exited <-chan error) error {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+// loadTimeout bounds model loading; tests shorten it.
+var loadTimeout = 90 * time.Second
+
+// waitHealthy waits until whisper-server answers and llama-server, if any,
+// answers or fails to load. It reports whether llama-server is ready: a warm
+// whisper-server alone is still worth keeping.
+func waitHealthy(ctx context.Context, state State, whisper, llama *child) (bool, error) {
+	loading, cancel := context.WithTimeout(ctx, loadTimeout)
 	defer cancel()
-	owned := false
+	var llamaDone <-chan struct{} // nil once llama-server has exited
+	if llama != nil {
+		llamaDone = llama.done
+	}
+	owned, whisperReady, llmReady := false, false, false
 	for {
 		if !owned {
 			// The token goes only to a port whisper-server itself listens on.
 			var err error
-			if owned, err = ownedListener(state.Port, whisperPID); err != nil {
+			if owned, err = ownedListener(state.Port, whisper.cmd.Process.Pid); err != nil {
 				select {
-				case exitErr := <-exited:
-					return fmt.Errorf("warm server exited while loading: %v", exitErr)
+				case <-whisper.done:
+					return false, fmt.Errorf("whisper-server exited while loading: %v", whisper.err)
 				default:
 				}
-				return fmt.Errorf("whisper-server port: %w", err)
+				return false, fmt.Errorf("whisper-server port: %w", err)
 			}
 		}
-		if owned && healthy(ctx, http.DefaultClient, state.WhisperURL()+"/health") &&
-			(state.LLMSocket == "" || healthy(ctx, UnixClient(state.LLMSocket), "http://unix/health")) {
-			return nil
+		whisperReady = whisperReady || (owned && healthy(loading, http.DefaultClient, state.WhisperURL()+"/health"))
+		llmReady = llmReady || (llamaDone != nil && healthy(loading, UnixClient(state.LLMSocket), "http://unix/health"))
+		if whisperReady && (llmReady || llamaDone == nil) {
+			return llmReady, nil
 		}
 		select {
-		case <-ctx.Done():
-			return errors.New("warm servers did not become ready")
-		case err := <-exited:
-			return fmt.Errorf("warm server exited while loading: %v", err)
+		case <-loading.Done():
+			if whisperReady && ctx.Err() == nil {
+				return false, nil // llama-server is too slow; go on without it
+			}
+			return false, errors.New("warm servers did not become ready")
+		case <-whisper.done:
+			return false, fmt.Errorf("whisper-server exited while loading: %v", whisper.err)
+		case <-llamaDone:
+			llamaDone = nil
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
@@ -345,6 +398,33 @@ func read(dir string) (State, bool) {
 	return state, true
 }
 
+// recordFailure appends err to warm.log and, for a supervisor that failed on
+// its own, writes the warm.failed marker.
+func recordFailure(dir string, err error, backOff bool) {
+	now := time.Now()
+	if log, openErr := os.OpenFile(logPath(dir), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600); openErr == nil {
+		fmt.Fprintf(log, "%s vox warm: %v\n", now.Format(time.RFC3339), err)
+		log.Close()
+	}
+	if !backOff {
+		return
+	}
+	if marker, openErr := os.OpenFile(failedPath(dir), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600); openErr == nil {
+		fmt.Fprintln(marker, now.Format(time.RFC3339))
+		marker.Close()
+	}
+}
+
+// recentFailure returns when a supervisor last failed, if within failBackoff.
+func recentFailure(dir string) (time.Time, bool) {
+	info, err := os.Lstat(failedPath(dir))
+	if err != nil || !info.Mode().IsRegular() {
+		return time.Time{}, false
+	}
+	age := time.Since(info.ModTime())
+	return info.ModTime(), age >= 0 && age < failBackoff
+}
+
 // lockExclusive takes the supervisor lock. A client's liveness probe holds a
 // shared lock for a moment, so a busy lock is retried briefly before it is
 // taken to mean that another supervisor runs.
@@ -382,6 +462,10 @@ func Start(dir, executable string) error {
 	if _, ok := read(dir); ok {
 		return nil
 	}
+	if failed, ok := recentFailure(dir); ok {
+		return fmt.Errorf("they failed at %s and are retried after %s; see %s",
+			failed.Format("15:04"), failed.Add(failBackoff).Format("15:04"), logPath(dir))
+	}
 	cmd := exec.Command(executable, "warm")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -402,7 +486,7 @@ func Ready(ctx context.Context, dir string, wait time.Duration) (State, bool) {
 			Touch(dir)
 			return state, true
 		}
-		if !ok || time.Now().After(deadline) {
+		if _, failed := recentFailure(dir); !ok || failed || time.Now().After(deadline) {
 			return State{}, false
 		}
 		select {
