@@ -107,29 +107,32 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	defer logFile.Close()
 
-	var children []*exec.Cmd
+	var children []child
 	defer func() {
-		for _, child := range children {
-			_ = child.Process.Signal(syscall.SIGTERM)
-		}
-		for _, child := range children {
-			_ = child.Wait()
-		}
+		stopChildren(children)
 		_ = os.Remove(statePath(cfg.Dir))
 		_ = os.RemoveAll(public)
 		if state.LLMSocket != "" {
 			_ = os.Remove(state.LLMSocket)
 		}
 	}()
-	exited := make(chan error, 2)
+	exited := make(chan error, 2) // one slot per child, so senders never block
 	start := func(binary string, args ...string) error {
 		cmd := exec.Command(binary, args...)
 		cmd.Stderr = logFile // stdout may echo transcripts; never keep it
+		// A group of its own lets cleanup reach anything the server spawns, and
+		// Pdeathsig stops it if the supervisor dies without cleaning up.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
 		if err := cmd.Start(); err != nil {
 			return err
 		}
-		children = append(children, cmd)
-		go func() { exited <- cmd.Wait() }()
+		c := child{cmd: cmd, done: make(chan struct{})}
+		children = append(children, c)
+		go func() {
+			err := cmd.Wait() // the only Wait for this child
+			close(c.done)
+			exited <- err
+		}()
 		return nil
 	}
 	if err := start(cfg.WhisperServer, "-m", cfg.WhisperModel, "--vad", "-vm", cfg.VADModel, "-l", cfg.Language,
@@ -171,6 +174,45 @@ func Serve(ctx context.Context, cfg Config) error {
 				return nil
 			}
 		}
+	}
+}
+
+type child struct {
+	cmd  *exec.Cmd
+	done chan struct{} // closed once the child has been reaped
+}
+
+// killGrace is how long children get to exit after SIGTERM before SIGKILL.
+var killGrace = 5 * time.Second
+
+// stopChildren terminates each child's process group, escalates to SIGKILL
+// after killGrace, and returns once every child has been reaped.
+func stopChildren(children []child) {
+	for _, c := range children {
+		signalGroup(c, syscall.SIGTERM)
+	}
+	timer := time.NewTimer(killGrace)
+	defer timer.Stop()
+	expired := false
+	for _, c := range children {
+		if !expired {
+			select {
+			case <-c.done:
+				continue
+			case <-timer.C:
+				expired = true
+			}
+		}
+		signalGroup(c, syscall.SIGKILL)
+		<-c.done
+	}
+}
+
+func signalGroup(c child, signal syscall.Signal) {
+	select {
+	case <-c.done: // reaped: its group ID may already belong to someone else
+	default:
+		_ = syscall.Kill(-c.cmd.Process.Pid, signal)
 	}
 }
 
