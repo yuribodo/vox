@@ -2,8 +2,13 @@ package polish
 
 import (
 	"context"
+	"io"
+	"net"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yuribodo/vox/internal/asr"
 )
@@ -94,5 +99,45 @@ func TestGuard(t *testing.T) {
 		if got := guard(test.in, test.out) == ""; got != test.ok {
 			t.Errorf("guard(%q, %q) ok = %v, want %v", test.in, test.out, got, test.ok)
 		}
+	}
+}
+
+func TestCleanReturnsSingleLine(t *testing.T) {
+	got := Clean(" Run the tests.\n Then push it\r\nto git hub.\n", DefaultRules)
+	if got != "Run the tests. Then push it to GitHub." {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestPolishFromServerReturnsSingleLine(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "llm.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"content":"Run the tests.\n\nThen push it\r\nto GitHub.\n"}`)
+	})}
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}}
+	inner := &fakeTranscriber{text: "run the tests then push it to git hub"}
+	transcriber := Transcriber{
+		Inner: inner,
+		Rules: DefaultRules,
+		LLM: &LLM{Binary: "/nonexistent/llama-completion", Timeout: 5 * time.Second,
+			Server: func(context.Context) *http.Client { return client }},
+		Warn: func(err error) { t.Errorf("unexpected fallback: %v", err) },
+	}
+	result, err := transcriber.Transcribe(context.Background(), asr.Request{AudioPath: "a.wav"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Text != "Run the tests. Then push it to GitHub." || strings.ContainsAny(result.Text, "\r\n") {
+		t.Fatalf("got %q", result.Text)
 	}
 }

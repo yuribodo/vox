@@ -1,8 +1,13 @@
 package asr
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -79,5 +84,31 @@ func TestLimitedBufferCapsDiagnosticOutput(t *testing.T) {
 	}
 	if got := buffer.String(); got != "abcd" || !buffer.exceeded {
 		t.Fatalf("buffer=%q exceeded=%v", got, buffer.exceeded)
+	}
+}
+
+func TestSingleLineRemovesLineBreaksAndControls(t *testing.T) {
+	got := SingleLine(" First.\n Second\r\nthird fourth\x00\x1b[0m\tend \n")
+	if got != "First. Second third fourth [0m end" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestTranscribeServerReturnsSingleLine(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// whisper-server ends every json segment with a newline.
+		_, _ = io.WriteString(w, `{"text":" Run the tests.\n Then push it.\r\n"}`)
+	}))
+	defer server.Close()
+	audio := filepath.Join(t.TempDir(), "a.wav")
+	if err := os.WriteFile(audio, []byte("RIFF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := (&WhisperCPP{}).transcribeServer(context.Background(), server.URL, audio, "", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Text != "Run the tests. Then push it." || strings.ContainsAny(result.Text, "\r\n") {
+		t.Fatalf("got %q", result.Text)
 	}
 }

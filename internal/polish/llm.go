@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yuribodo/vox/internal/asr"
 )
 
 // S1-mini by Superwhisper is trained on this exact system prompt and control
@@ -101,7 +103,8 @@ func (l LLM) Polish(ctx context.Context, text string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	polished := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(output), "[end of text]"))
+	// The model may answer on several lines; inserted text must stay on one.
+	polished := asr.SingleLine(strings.TrimSuffix(strings.TrimSpace(output), "[end of text]"))
 	if polished == "" {
 		return "", errors.New("polish: model returned nothing")
 	}

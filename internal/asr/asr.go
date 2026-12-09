@@ -2,7 +2,9 @@ package asr
 
 import (
 	"context"
+	"strings"
 	"time"
+	"unicode"
 )
 
 type Request struct {
@@ -24,4 +26,16 @@ type Result struct {
 
 type Transcriber interface {
 	Transcribe(ctx context.Context, request Request) (Result, error)
+}
+
+// SingleLine collapses every whitespace run, line breaks included, to one
+// space and turns control characters into spaces, so inserted text can never
+// contain a newline or carriage return that would submit it.
+func SingleLine(text string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)), " ")
 }

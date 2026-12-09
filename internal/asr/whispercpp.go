@@ -204,7 +204,7 @@ func (w *WhisperCPP) transcribeServer(ctx context.Context, url, audioPath, promp
 	}
 	latency := time.Since(started)
 	return Result{
-		Text:             strings.TrimSpace(parsed.Text),
+		Text:             SingleLine(parsed.Text),
 		AudioDuration:    duration,
 		Latency:          latency,
 		InferenceLatency: latency,

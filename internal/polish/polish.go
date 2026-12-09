@@ -59,10 +59,10 @@ var (
 	sentenceFiller = regexp.MustCompile(`(?i)(^|[.!?]\s+)(?:uh+|um+|uhm+|erm)\b[,.]?\s*(\p{Ll})`)
 	filler         = regexp.MustCompile(`(?i)\s*\b(?:uh+|um+|uhm+|erm)\b[,.]?`)
 	sentence       = regexp.MustCompile(`[^.!?]+[.!?]*\s*`)
-	spaces         = regexp.MustCompile(`[ \t]{2,}`)
 )
 
-// Clean removes fillers and Whisper repetition loops, then applies rules.
+// Clean removes fillers and Whisper repetition loops, applies rules, and
+// returns a single line: inserted text must never contain a newline.
 func Clean(text string, rules []Rule) string {
 	text = sentenceFiller.ReplaceAllStringFunc(text, func(match string) string {
 		parts := sentenceFiller.FindStringSubmatch(match)
@@ -73,7 +73,7 @@ func Clean(text string, rules []Rule) string {
 	for _, rule := range rules {
 		text = rule.heard.ReplaceAllLiteralString(text, rule.wanted)
 	}
-	return strings.TrimSpace(spaces.ReplaceAllString(text, " "))
+	return asr.SingleLine(text)
 }
 
 // dropRepeatedSentences removes a sentence identical to the one before it,
@@ -202,7 +202,7 @@ func (t Transcriber) Transcribe(ctx context.Context, request asr.Request) (asr.R
 				t.Warn(err)
 			}
 		} else {
-			result.Text = polished
+			result.Text = asr.SingleLine(polished)
 		}
 	}
 	return result, nil
