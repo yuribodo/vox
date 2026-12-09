@@ -139,3 +139,17 @@ func TestRuntimeDirMustBePrivate(t *testing.T) {
 		t.Error("Serve must reject a foreign runtime directory")
 	}
 }
+
+func TestServeRequiresWhisperServer(t *testing.T) {
+	config := Config{Dir: t.TempDir(), WhisperServer: filepath.Join(t.TempDir(), "whisper-server")}
+	err := config.Check()
+	if err == nil || !strings.Contains(err.Error(), "make fetch-whisper") {
+		t.Fatalf("Check = %v", err)
+	}
+	if err := Serve(context.Background(), config); err == nil || !strings.Contains(err.Error(), "make fetch-whisper") {
+		t.Fatalf("Serve = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(config.Dir, "warm.lock")); err == nil {
+		t.Error("Serve must not start a supervisor without whisper-server")
+	}
+}

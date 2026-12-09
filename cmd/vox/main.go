@@ -283,7 +283,9 @@ func toggleCommand(ctx context.Context, root string, args []string) error {
 		fmt.Fprintln(os.Stderr, "Recording… invoke toggle again to stop.")
 		// Load the models while the user speaks.
 		if executable, err := os.Executable(); err == nil && os.Getenv("VOX_WARM") != "0" {
-			if err := warm.Start(toggle.DefaultStateDir(), executable); err != nil {
+			if err := warmConfig(root).Check(); err != nil {
+				fmt.Fprintln(os.Stderr, "vox: warm servers:", err)
+			} else if err := warm.Start(toggle.DefaultStateDir(), executable); err != nil {
 				fmt.Fprintln(os.Stderr, "vox: warm servers:", err)
 			}
 		}
@@ -357,6 +359,14 @@ func newTranscriber(root string) (asr.Transcriber, error) {
 
 // warmCommand is the detached supervisor started by the first recording.
 func warmCommand(ctx context.Context, root string) error {
+	config := warmConfig(root)
+	if err := config.Check(); err != nil {
+		return err
+	}
+	return warm.Serve(ctx, config)
+}
+
+func warmConfig(root string) warm.Config {
 	whisper := asr.DefaultWhisperCPPConfig(root)
 	config := warm.Config{
 		Dir:           toggle.DefaultStateDir(),
@@ -375,7 +385,7 @@ func warmCommand(ctx context.Context, root string) error {
 			config.LlamaServer, config.LLMModel = server, llm.Model
 		}
 	}
-	return warm.Serve(ctx, config)
+	return config
 }
 
 func projectRoot() (string, error) {

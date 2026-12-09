@@ -65,6 +65,15 @@ type Config struct {
 	Idle          time.Duration
 }
 
+// Check reports a missing server binary, so no supervisor is started that
+// would fail on every dictation.
+func (c Config) Check() error {
+	if info, err := os.Stat(c.WhisperServer); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("whisper-server not found at %s; run make fetch-whisper again to build it", c.WhisperServer)
+	}
+	return nil
+}
+
 func statePath(dir string) string { return filepath.Join(dir, "warm.json") }
 func usedPath(dir string) string  { return filepath.Join(dir, "warm.used") }
 
@@ -74,6 +83,9 @@ func llmSocketPath(dir string) string { return filepath.Join(dir, "llm.sock") }
 // returns at once when another supervisor already holds the lock.
 func Serve(ctx context.Context, cfg Config) error {
 	if err := toggle.EnsurePrivateDir(cfg.Dir); err != nil {
+		return err
+	}
+	if err := cfg.Check(); err != nil {
 		return err
 	}
 	lock, err := os.OpenFile(filepath.Join(cfg.Dir, "warm.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
