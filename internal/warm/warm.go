@@ -95,10 +95,10 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 		return err
 	}
 	// Start runs the supervisor without a terminal, so keep its error.
-	supervising := false
+	locked := false
 	defer func() {
-		if err != nil {
-			recordFailure(cfg.Dir, err, supervising && ctx.Err() == nil)
+		if err != nil && !locked {
+			failure(cfg.Dir, err, false)
 		}
 	}()
 	if err := cfg.Check(); err != nil {
@@ -112,7 +112,15 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	if !lockExclusive(lock) {
 		return nil
 	}
-	supervising = true
+	locked = true
+	// Registered after the lock, so it runs before lock.Close: a client that
+	// sees the lock free also sees warm.failed and does not start another
+	// supervisor straight away.
+	defer func() {
+		if err != nil {
+			failure(cfg.Dir, err, ctx.Err() == nil)
+		}
+	}()
 
 	token := make([]byte, 16)
 	if _, err := rand.Read(token); err != nil {
@@ -433,6 +441,9 @@ func read(dir string) (State, bool) {
 	}
 	return state, true
 }
+
+// failure is replaced in tests.
+var failure = recordFailure
 
 // recordFailure appends err to warm.log and, for a supervisor that failed on
 // its own, writes the warm.failed marker.

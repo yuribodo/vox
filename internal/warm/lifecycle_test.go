@@ -229,6 +229,15 @@ func TestServeNeverSendsTokenToAPortHijacker(t *testing.T) {
 
 func TestServeReportsServerThatExitsWhileLoading(t *testing.T) {
 	config, _ := fakeConfig(t, "exit")
+	// The marker must exist before the lock is free, or a dictation in
+	// between would start a new supervisor at once.
+	lockHeld := make(chan bool, 1)
+	previous := failure
+	failure = func(dir string, err error, backOff bool) {
+		lockHeld <- alive(dir)
+		previous(dir, err, backOff)
+	}
+	defer func() { failure = previous }()
 	result := make(chan error, 1)
 	go func() { result <- Serve(context.Background(), config) }()
 	select {
@@ -241,6 +250,9 @@ func TestServeReportsServerThatExitsWhileLoading(t *testing.T) {
 	}
 	if _, err := os.Lstat(statePath(config.Dir)); err == nil {
 		t.Error("warm.json must be removed on exit")
+	}
+	if !<-lockHeld {
+		t.Error("warm.failed must be written while the supervisor still holds warm.lock")
 	}
 	// Start runs the supervisor without a terminal: the error goes to warm.log.
 	if log, _ := os.ReadFile(logPath(config.Dir)); !strings.Contains(string(log), "exited while loading") {
