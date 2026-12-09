@@ -26,7 +26,7 @@ changes. Results describe this repository at the version and date above.
 ## Security properties
 
 - Dictation inference is local. Network access occurs only when the user
-  explicitly prepares pinned dependencies.
+  explicitly prepares dependencies or runs the optional fine-tune.
 - Transcript text is data, never a shell command, and no insertion path sends
   Enter.
 - Runtime state is private, owned by the current user, and rejects a symlinked
@@ -64,6 +64,8 @@ changes. Results describe this repository at the version and date above.
   transcript is reduced to a single line before insertion.
 - External downloads use HTTPS-only redirects, immutable revisions or commits,
   and pinned SHA-256 digests. A dirty whisper.cpp source tree is rejected.
+  The optional developer fine-tune (`make finetune`) is the exception: see
+  residual risk 11.
 - CI has read-only repository permissions, no persisted checkout credential,
   fixed action commit SHAs, a timeout, tests, syntax checks, and `govulncheck`.
 
@@ -140,6 +142,17 @@ changes. Results describe this repository at the version and date above.
     `scripts/vox_history.py clear`. Disable it by setting `VOX_HISTORY=0` in the
     desktop session environment (for example `~/.xsessionrc`, then log in again);
     a variable exported in a terminal does not reach the shortcut.
+11. **The developer fine-tune is not fully pinned.** `make finetune` is an
+    optional developer step, never run by dictation or the other preparation
+    scripts. It fetches the S1-mini base model from
+    `superwhisper/s1-mini` at immutable revision
+    `88f6b15896c73bbb13a3b596e0afe8ea0d5150b4` over HTTPS-only redirects, but
+    only `model.safetensors` has a pinned SHA-256; the config, tokenizer, chat
+    template, license, and notice files are pinned by that revision alone. Its
+    Python packages (`torch`, `transformers`, `peft`, `accelerate`,
+    `sentencepiece`, `gguf`) are installed from PyPI by `uv` at their latest
+    versions, without version or hash pins, so they carry the trust and
+    supply-chain risk of PyPI at the time you run it.
 
 ## Publication controls
 

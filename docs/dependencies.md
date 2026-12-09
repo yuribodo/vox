@@ -40,6 +40,20 @@ Optional transcript polish (`./scripts/fetch-llm.sh`, after the Whisper script):
   any use or integration must keep identifying it as "S1-mini" by
   "Superwhisper".
 
+Optional developer fine-tune (`make finetune`, after the polish script). This
+step is not part of normal setup and is not fully pinned:
+
+- `superwhisper/s1-mini` (the base model), immutable revision
+  `88f6b15896c73bbb13a3b596e0afe8ea0d5150b4`; `model.safetensors` is checked
+  against SHA-256
+  `69d2057077ab4dc738aaaab75d2a8ffa141e3a09fb9d956198cfce46f381131a`. Its
+  `config.json`, `generation_config.json`, tokenizer, vocabulary, merges, chat
+  template, `LICENSE`, and `NOTICE` files are pinned by revision only.
+- Python 3.12 packages `torch`, `transformers`, `peft`, `accelerate`,
+  `sentencepiece`, and `gguf`, installed from PyPI by `uv` into
+  `.local/finetune/venv` at whatever versions are current, without version or
+  hash pins.
+
 The Whisper model, its GGML conversion repository, whisper.cpp, and Silero VAD
 are MIT licensed. CMake is BSD-3-Clause. Vox downloads them only into an ignored
 local directory and does not redistribute them. A binary or model distribution
