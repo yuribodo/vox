@@ -98,8 +98,6 @@ func DefaultLLM(projectRoot string) *LLM {
 }
 
 func (l LLM) Polish(ctx context.Context, text string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, l.Timeout)
-	defer cancel()
 	words := len(strings.Fields(text))
 	output, err := l.complete(ctx, text, 2*words+64)
 	if err != nil {
@@ -116,19 +114,18 @@ func (l LLM) Polish(ctx context.Context, text string) (string, error) {
 	return polished, nil
 }
 
-// complete asks a warm llama-server, falling back to a one-shot process.
+// complete asks a warm llama-server, falling back to a one-shot process. Each
+// attempt has its own Timeout, so a slow server leaves the CLI its full time.
 func (l LLM) complete(ctx context.Context, text string, limit int) (string, error) {
 	if l.Server != nil {
-		if client := l.Server(ctx); client != nil {
-			output, err := serverComplete(ctx, client, chatPrompt(text), limit)
-			if err == nil {
-				return output, nil
-			}
-			if l.Warn != nil {
-				l.Warn(fmt.Errorf("polish: llama-server: %w", err))
-			}
+		if output, err := l.serverAttempt(ctx, text, limit); err == nil {
+			return output, nil
+		} else if !errors.Is(err, errNoServer) && l.Warn != nil {
+			l.Warn(fmt.Errorf("polish: llama-server: %w", err))
 		}
 	}
+	ctx, cancel := context.WithTimeout(ctx, l.Timeout)
+	defer cancel()
 	// Pass the transcript in a private file, not in argv, where any process
 	// of any user could read it from /proc.
 	dir, err := os.MkdirTemp("", "vox-polish-*")
@@ -160,6 +157,18 @@ func (l LLM) complete(ctx context.Context, text string, limit int) (string, erro
 		return "", fmt.Errorf("polish: llama.cpp failed: %w: %s", err, tail(stderr.String(), 600))
 	}
 	return stdout.String(), nil
+}
+
+var errNoServer = errors.New("no warm llama-server")
+
+func (l LLM) serverAttempt(ctx context.Context, text string, limit int) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, l.Timeout)
+	defer cancel()
+	client := l.Server(ctx)
+	if client == nil {
+		return "", errNoServer
+	}
+	return serverComplete(ctx, client, chatPrompt(text), limit)
 }
 
 func writePrivateFile(path, content string) error {

@@ -377,9 +377,9 @@ fourth fine-tunes the step 3 model:
    Superwhisper, a 0.6B model trained only to clean dictation, fixes
    punctuation and capitalization, drops fillers, and resolves
    self-corrections ("Jest, no, Vitest" becomes "Vitest"). It never sees
-   anything but the transcript and has a 10 second limit. If it fails, times
-   out, or changes more than 35% of the words, Vox pastes the step 2 text
-   instead. Set `VOX_POLISH=0` to turn it off.
+   anything but the transcript and has a 10 second limit for the warm server
+   and another for the one-shot fallback. If it fails, times out, or changes
+   more than 35% of the words, Vox pastes the step 2 text instead. Set `VOX_POLISH=0` to turn it off.
 4. **Developer fine-tune (optional).** `make finetune` trains a LoRA of S1-mini
    by Superwhisper on about 4,000 generated developer dictations (misheard
    "quote" for "code", "Vitus" for "Vitest", spoken identifiers and paths) in

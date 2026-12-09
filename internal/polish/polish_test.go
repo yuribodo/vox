@@ -215,3 +215,39 @@ func TestPolishWarnsWhenServerFailsBeforeCLIFallback(t *testing.T) {
 		t.Fatalf("warned = %v", warned)
 	}
 }
+
+func TestPolishGivesCLIFallbackItsOwnTimeout(t *testing.T) {
+	out := t.TempDir()
+	binary := filepath.Join(t.TempDir(), "llama-completion")
+	if err := os.WriteFile(binary, []byte(fakeCompletion), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_OUT", out)
+	// A llama-server that never answers uses up its whole budget.
+	socket := filepath.Join(t.TempDir(), "llm.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})}
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}}
+	var warned []error
+	llm := LLM{Binary: binary, Model: "model.gguf", Timeout: time.Second,
+		Server: func(context.Context) *http.Client { return client },
+		Warn:   func(err error) { warned = append(warned, err) }}
+	polished, err := llm.Polish(context.Background(), "push it to git hub")
+	if err != nil || polished != "Push it to GitHub." {
+		t.Fatalf("polished = %q, err = %v", polished, err)
+	}
+	if len(warned) != 1 || !errors.Is(warned[0], context.DeadlineExceeded) {
+		t.Fatalf("warned = %v", warned)
+	}
+}
