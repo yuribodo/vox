@@ -76,6 +76,7 @@ func (c Config) Check() error {
 
 func statePath(dir string) string { return filepath.Join(dir, "warm.json") }
 func usedPath(dir string) string  { return filepath.Join(dir, "warm.used") }
+func lockPath(dir string) string  { return filepath.Join(dir, "warm.lock") }
 
 func llmSocketPath(dir string) string { return filepath.Join(dir, "llm.sock") }
 
@@ -88,12 +89,12 @@ func Serve(ctx context.Context, cfg Config) error {
 	if err := cfg.Check(); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(cfg.Dir, "warm.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	lock, err := os.OpenFile(lockPath(cfg.Dir), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if !lockExclusive(lock) {
 		return nil
 	}
 
@@ -338,10 +339,38 @@ func read(dir string) (State, bool) {
 		return State{}, false
 	}
 	var state State
-	if json.Unmarshal(data, &state) != nil || state.validate(dir) != nil || syscall.Kill(state.PID, 0) != nil {
+	if json.Unmarshal(data, &state) != nil || state.validate(dir) != nil || !alive(dir) {
 		return State{}, false
 	}
 	return state, true
+}
+
+// lockExclusive takes the supervisor lock. A client's liveness probe holds a
+// shared lock for a moment, so a busy lock is retried briefly before it is
+// taken to mean that another supervisor runs.
+func lockExclusive(lock *os.File) bool {
+	for attempt := 0; ; attempt++ {
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return true
+		}
+		if attempt == 5 || !errors.Is(err, syscall.EWOULDBLOCK) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// alive reports whether a supervisor holds warm.lock. Unlike a PID, which the
+// kernel can hand to an unrelated process, the lock ends with its holder.
+func alive(dir string) bool {
+	lock, err := os.OpenFile(lockPath(dir), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
+	}
+	defer lock.Close() // also releases a shared lock taken below
+	err = syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	return errors.Is(err, syscall.EWOULDBLOCK)
 }
 
 // Start launches a detached supervisor unless one is already running.

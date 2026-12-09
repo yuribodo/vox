@@ -50,8 +50,10 @@ changes. Results describe this repository at the version and date above.
   the port first while the model loads gets nothing; llama-server listens on
   `llm.sock` inside the private runtime directory. `warm.json` (`0600`) stores
   only the supervisor PID, port, and token: clients rebuild the loopback URL,
-  require a 32-hex-digit token and the fixed socket path, and reject symlinked
-  or non-private state. Server stderr goes to `warm.log` (`0600`, truncated on
+  require a 32-hex-digit token and the fixed socket path, reject symlinked
+  or non-private state, and trust it only while the supervisor holds its
+  `warm.lock` file lock, never because its recorded PID, which the kernel may
+  have reused, is alive. Server stderr goes to `warm.log` (`0600`, truncated on
   each start); stdout is discarded. Each server runs in its own process group,
   which the supervisor terminates (SIGKILL after 5 seconds) when it exits or
   idles out, and the kernel signals it if the supervisor dies. Transport

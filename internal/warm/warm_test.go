@@ -6,29 +6,55 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 const testToken = "0123456789abcdef0123456789abcdef"
 
+// holdLock stands in for a live supervisor until the test ends.
+func holdLock(t *testing.T, dir string) {
+	t.Helper()
+	lock, err := os.OpenFile(lockPath(dir), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lock.Close() })
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReadyIgnoresMissingAndDeadSupervisors(t *testing.T) {
 	dir := t.TempDir()
 	if _, ok := Ready(context.Background(), dir, time.Second); ok {
 		t.Fatal("no state must not be ready")
 	}
-	// PID 2^22+1 is above Linux's pid_max, so it can never be alive.
-	if err := writeState(dir, State{PID: 4194305, Ready: true, Port: 1, Token: testToken}); err != nil {
+	// A crashed supervisor's PID may now belong to any live process, such as
+	// this test; only the lock it held shows that it still runs.
+	if err := writeState(dir, State{PID: os.Getpid(), Ready: true, Port: 1, Token: testToken}); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now()
 	if _, ok := Ready(context.Background(), dir, time.Second); ok || time.Since(started) > 500*time.Millisecond {
 		t.Fatal("a dead supervisor must be rejected without waiting")
 	}
+	if err := os.WriteFile(lockPath(dir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Ready(context.Background(), dir, 0); ok {
+		t.Fatal("an unlocked warm.lock must not count as a live supervisor")
+	}
+	holdLock(t, dir)
+	if _, ok := Ready(context.Background(), dir, 0); !ok {
+		t.Fatal("a locked supervisor must be ready")
+	}
 }
 
 func TestReadyWaitsForLoadingSupervisorAndTouches(t *testing.T) {
 	dir := t.TempDir()
+	holdLock(t, dir)
 	if err := writeState(dir, State{PID: os.Getpid(), Port: 1, Token: testToken}); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +79,7 @@ func TestReadyWaitsForLoadingSupervisorAndTouches(t *testing.T) {
 
 func TestReadyRejectsTamperedState(t *testing.T) {
 	dir := t.TempDir()
+	holdLock(t, dir)
 	valid := State{PID: os.Getpid(), Ready: true, Port: 8080, Token: testToken, LLMSocket: filepath.Join(dir, "llm.sock")}
 	if err := writeState(dir, valid); err != nil {
 		t.Fatal(err)
