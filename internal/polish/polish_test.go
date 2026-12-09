@@ -2,6 +2,7 @@ package polish
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -187,5 +188,30 @@ func TestPolishCLIKeepsTranscriptOutOfArgv(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(read("path"))); !os.IsNotExist(err) {
 		t.Fatalf("prompt directory must be removed, stat err = %v", err)
+	}
+}
+
+func TestPolishWarnsWhenServerFailsBeforeCLIFallback(t *testing.T) {
+	out := t.TempDir()
+	binary := filepath.Join(t.TempDir(), "llama-completion")
+	if err := os.WriteFile(binary, []byte(fakeCompletion), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_OUT", out)
+	broken := &http.Client{Transport: &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("socket gone")
+		},
+	}}
+	var warned []error
+	llm := LLM{Binary: binary, Model: "model.gguf", Timeout: 5 * time.Second,
+		Server: func(context.Context) *http.Client { return broken },
+		Warn:   func(err error) { warned = append(warned, err) }}
+	polished, err := llm.Polish(context.Background(), "push it to git hub")
+	if err != nil || polished != "Push it to GitHub." {
+		t.Fatalf("polished = %q, err = %v", polished, err)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0].Error(), "socket gone") {
+		t.Fatalf("warned = %v", warned)
 	}
 }

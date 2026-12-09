@@ -67,6 +67,8 @@ type LLM struct {
 	Timeout time.Duration
 	// Server returns a ready llama-server HTTP client, or nil to run the CLI.
 	Server func(context.Context) *http.Client
+	// Warn receives llama-server failures before falling back to the CLI.
+	Warn func(error)
 }
 
 // DefaultLLM returns the pinned runtime from scripts/fetch-llm.sh, or nil when
@@ -121,6 +123,9 @@ func (l LLM) complete(ctx context.Context, text string, limit int) (string, erro
 			output, err := serverComplete(ctx, client, chatPrompt(text), limit)
 			if err == nil {
 				return output, nil
+			}
+			if l.Warn != nil {
+				l.Warn(fmt.Errorf("polish: llama-server: %w", err))
 			}
 		}
 	}

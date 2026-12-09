@@ -333,6 +333,7 @@ func newTranscriber(root string) (asr.Transcriber, error) {
 	}
 	llm := polish.DefaultLLM(root)
 	if llm != nil {
+		llm.Warn = warn
 		llm.Server = func(ctx context.Context) *http.Client {
 			if state, ok := warm.Ready(ctx, dir, 0); ok && state.LLMSocket != "" {
 				return warm.UnixClient(state.LLMSocket)
