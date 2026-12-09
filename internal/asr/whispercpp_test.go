@@ -112,3 +112,33 @@ func TestTranscribeServerReturnsSingleLine(t *testing.T) {
 		t.Fatalf("got %q", result.Text)
 	}
 }
+
+func TestTranscribeServerTimesOutAndRedactsToken(t *testing.T) {
+	const token = "0123456789abcdef0123456789abcdef"
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	previous := serverBaseTimeout
+	serverBaseTimeout = 100 * time.Millisecond
+	defer func() { serverBaseTimeout = previous }()
+	audio := filepath.Join(t.TempDir(), "a.wav")
+	if err := os.WriteFile(audio, []byte("RIFF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	_, err := (&WhisperCPP{}).transcribeServer(context.Background(), server.URL+"/"+token, audio, "", 0)
+	if err == nil || time.Since(started) > 5*time.Second {
+		t.Fatalf("expected a prompt timeout, got %v after %s", err, time.Since(started))
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("error leaks the token: %v", err)
+	}
+
+	close(release)
+	server.Close()
+	_, err = (&WhisperCPP{}).transcribeServer(context.Background(), server.URL+"/"+token, audio, "", 0)
+	if err == nil || strings.Contains(err.Error(), token) {
+		t.Fatalf("connection error must not leak the token: %v", err)
+	}
+}

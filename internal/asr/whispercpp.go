@@ -157,9 +157,15 @@ func (w *WhisperCPP) Transcribe(ctx context.Context, request Request) (Result, e
 	}, nil
 }
 
+// serverBaseTimeout plus twice the audio duration bounds a warm request, so a
+// hung whisper-server falls back to the CLI instead of blocking the paste.
+var serverBaseTimeout = 30 * time.Second
+
 // transcribeServer sends the WAV to a warm whisper-server. beam_size matches
 // the CLI default (5); the server would otherwise decode greedily.
 func (w *WhisperCPP) transcribeServer(ctx context.Context, url, audioPath, prompt string, duration time.Duration) (Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, serverBaseTimeout+2*duration)
+	defer cancel()
 	audio, err := os.ReadFile(audioPath)
 	if err != nil {
 		return Result{}, err
@@ -188,12 +194,12 @@ func (w *WhisperCPP) transcribeServer(ctx context.Context, url, audioPath, promp
 	httpRequest.Header.Set("Content-Type", form.FormDataContentType())
 	response, err := http.DefaultClient.Do(httpRequest)
 	if err != nil {
-		return Result{}, fmt.Errorf("whisper-server: %w", err)
+		return Result{}, fmt.Errorf("whisper-server: %w", redactURL(err, url))
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 8*1024*1024))
 	if err != nil {
-		return Result{}, fmt.Errorf("whisper-server: %w", err)
+		return Result{}, fmt.Errorf("whisper-server: %w", redactURL(err, url))
 	}
 	var parsed struct {
 		Text  string `json:"text"`
@@ -210,6 +216,16 @@ func (w *WhisperCPP) transcribeServer(ctx context.Context, url, audioPath, promp
 		InferenceLatency: latency,
 		RealTimeFactor:   latency.Seconds() / duration.Seconds(),
 	}, nil
+}
+
+// redactURL removes the whisper-server URL, whose last path segment is a
+// secret token, from an error that is about to be logged.
+func redactURL(err error, url string) error {
+	message := strings.ReplaceAll(err.Error(), url, "<whisper-server>")
+	if token := url[strings.LastIndex(url, "/")+1:]; len(token) >= 8 {
+		message = strings.ReplaceAll(message, token, "<token>")
+	}
+	return errors.New(message)
 }
 
 type limitedBuffer struct {
