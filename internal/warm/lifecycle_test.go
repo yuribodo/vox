@@ -2,6 +2,8 @@ package warm
 
 import (
 	"context"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,6 +146,31 @@ func TestServeKillsGroupAfterLeaderExits(t *testing.T) {
 	killGrace = 300 * time.Millisecond
 	defer func() { killGrace = previous }()
 	assertStopped(t, config, serveUntilReadyThenCancel(t, config, pids))
+}
+
+func TestServeNeverSendsTokenToAPortHijacker(t *testing.T) {
+	config, _ := fakeConfig(t, "serve")
+	hijacker, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := make(chan string, 16)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.URL.Path
+	})}
+	go func() { _ = server.Serve(hijacker) }()
+	defer server.Close()
+	previous := choosePort
+	choosePort = func() (int, error) { return hijacker.Addr().(*net.TCPAddr).Port, nil }
+	defer func() { choosePort = previous }()
+	if err := Serve(context.Background(), config); err == nil {
+		t.Fatal("Serve must fail when another process holds the port")
+	}
+	select {
+	case path := <-requests:
+		t.Fatalf("the hijacker received %q", path)
+	default:
+	}
 }
 
 func TestServeReportsServerThatExitsWhileLoading(t *testing.T) {

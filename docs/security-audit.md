@@ -44,7 +44,10 @@ changes. Results describe this repository at the version and date above.
   before pasting through the same helper.
 - Warm model servers (`vox warm`) run only after the runtime directory passes
   the same owner, type, and `0700` checks. whisper-server listens on
-  `127.0.0.1` behind a random 128-bit path token; llama-server listens on
+  `127.0.0.1` behind a random 128-bit path token. The supervisor sends the
+  token only after `/proc` shows that every listener on that port is a socket
+  of the whisper-server process it started, so another local user who binds
+  the port first while the model loads gets nothing; llama-server listens on
   `llm.sock` inside the private runtime directory. `warm.json` (`0600`) stores
   only the supervisor PID, port, and token: clients rebuild the loopback URL,
   require a 32-hex-digit token and the fixed socket path, and reject symlinked

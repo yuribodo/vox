@@ -101,7 +101,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	if _, err := rand.Read(token); err != nil {
 		return err
 	}
-	port, err := freePort()
+	port, err := choosePort()
 	if err != nil {
 		return err
 	}
@@ -161,7 +161,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	if err := writeState(cfg.Dir, state); err != nil {
 		return err
 	}
-	if err := waitHealthy(ctx, state, exited); err != nil {
+	if err := waitHealthy(ctx, state, children[0].cmd.Process.Pid, exited); err != nil {
 		return err
 	}
 	state.Ready = true
@@ -227,11 +227,24 @@ func signalGroup(c child, signal syscall.Signal) {
 	_ = syscall.Kill(-c.cmd.Process.Pid, signal)
 }
 
-func waitHealthy(ctx context.Context, state State, exited <-chan error) error {
+func waitHealthy(ctx context.Context, state State, whisperPID int, exited <-chan error) error {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	owned := false
 	for {
-		if healthy(ctx, http.DefaultClient, state.WhisperURL()+"/health") &&
+		if !owned {
+			// The token goes only to a port whisper-server itself listens on.
+			var err error
+			if owned, err = ownedListener(state.Port, whisperPID); err != nil {
+				select {
+				case exitErr := <-exited:
+					return fmt.Errorf("warm server exited while loading: %v", exitErr)
+				default:
+				}
+				return fmt.Errorf("whisper-server port: %w", err)
+			}
+		}
+		if owned && healthy(ctx, http.DefaultClient, state.WhisperURL()+"/health") &&
 			(state.LLMSocket == "" || healthy(ctx, UnixClient(state.LLMSocket), "http://unix/health")) {
 			return nil
 		}
@@ -266,6 +279,9 @@ func UnixClient(socket string) *http.Client {
 		},
 	}}
 }
+
+// choosePort is replaced in tests.
+var choosePort = freePort
 
 func freePort() (int, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
