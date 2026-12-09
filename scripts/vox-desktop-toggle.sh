@@ -121,7 +121,8 @@ capture_desktop_target() {
 # telemetry backend can tell apps and sites apart. Best effort; never fails.
 destination_telemetry_env() {
   local value window_id window_name window_class=""
-  telemetry_env=()
+  telemetry_app=""
+  telemetry_title=""
   value="${VOX_TELEMETRY_CAPTURE_CONTENT:-}"
   value="${value//[[:space:]]/}"
   [[ "${value,,}" == "true" || "$value" == "1" ]] || return 0
@@ -133,8 +134,8 @@ destination_telemetry_env() {
     window_class="$(xprop -id "$window_id" WM_CLASS 2>/dev/null |
       sed -nE 's/.*"([^"]*)"[[:space:]]*$/\1/p' | head -n 1 || true)"
   fi
-  [[ -z "$window_class" ]] || telemetry_env+=("VOX_TELEMETRY_DESTINATION_APP=${window_class}")
-  [[ -z "$window_name" ]] || telemetry_env+=("VOX_TELEMETRY_DESTINATION_TITLE=${window_name}")
+  telemetry_app="$window_class"
+  telemetry_title="$window_name"
 }
 
 select_source() {
@@ -260,12 +261,18 @@ fi
 launch_overlay
 
 source_node="$(jq -r '.name // empty' "$source_file" 2>/dev/null || true)"
-telemetry_env=()
+telemetry_app=""
+telemetry_title=""
 if [[ "$action" == "stop" ]]; then
   destination_telemetry_env
 fi
 
-if (exec 9>&-; cd "$project_root" && env ${telemetry_env[@]+"${telemetry_env[@]}"} "$vox_binary" toggle \
+# Export inside the subshell instead of `env NAME=value`, which would put the
+# window title in the process arguments that other users can list.
+if (exec 9>&-; cd "$project_root" &&
+  { [[ -z "$telemetry_app" ]] || export VOX_TELEMETRY_DESTINATION_APP="$telemetry_app"; } &&
+  { [[ -z "$telemetry_title" ]] || export VOX_TELEMETRY_DESTINATION_TITLE="$telemetry_title"; } &&
+  "$vox_binary" toggle \
   --source "$source_node" --output "$transcript_file") 2>"$command_log"; then
   if [[ "$action" == "start" ]]; then
     write_status "recording" "Super + V para concluir"
