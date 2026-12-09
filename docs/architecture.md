@@ -20,6 +20,7 @@ desktop integration scripts.
 | Recorder | `internal/record` | Produce finalized mono 16 kHz signed-16-bit PCM WAV files through PipeWire |
 | Toggle state machine | `internal/toggle` | Start/stop recording, persist destination, run inference, and clean successful state |
 | Whisper adapter | `internal/asr/whispercpp.go` | Invoke the pinned whisper.cpp runtime with the Q8_0 model and Silero VAD |
+| Telemetry | `internal/telemetry`, `internal/asr/instrumented.go` | Optional OpenTelemetry tracing; off unless `VOX_TELEMETRY` is set ([details](telemetry.md)) |
 | tmux inserter | `internal/tmux` | Load transcript bytes through stdin and bracket-paste into an explicit pane |
 | Desktop controller | `scripts/vox-desktop-toggle.sh` | Capture an X11 target, serialize shortcut actions, drive the CLI, and publish UI state |
 | Flow Bar | `scripts/vox-overlay.py` | Render recording feedback and expose the current microphone picker |
@@ -283,6 +284,10 @@ These are product requirements, not implementation conveniences:
     a process whose Linux start time or process group does not match the state.
 11. **Bounded untrusted input.** WAV chunks, inference JSON, stdin insertion,
     and desktop paste input are validated or size-limited before use.
+12. **Telemetry is opt-in.** Nothing is exported unless `VOX_TELEMETRY` is
+    set, and transcripts, window titles, source names and error messages
+    are recorded only with `VOX_TELEMETRY_CAPTURE_CONTENT=true`. A telemetry
+    failure never fails a dictation, and export waits at most one second.
 
 Any future auto-submit, voice-command, or transcript-rewriting feature requires
 a separate safety decision and explicit user confirmation design.

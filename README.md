@@ -270,7 +270,10 @@ Vox treats every transcript as untrusted text.
 - Recorder state is bound to the Linux process start time before Vox sends a
   signal, preventing a stale PID from targeting an unrelated process.
 - Model inference is local. Network access is used only by the explicit model
-  preparation scripts.
+  preparation scripts and, when you turn it on, by OpenTelemetry export to the
+  endpoint you configure. Telemetry is off by default; transcripts and window
+  titles are added only with `VOX_TELEMETRY_CAPTURE_CONTENT=true`. See
+  [Telemetry](docs/telemetry.md).
 - Private benchmark audio, manifests, generated transcripts, model weights,
   and local runtimes are gitignored.
 - Failed audio is preserved so it can be inspected or recovered. The user
@@ -362,6 +365,10 @@ when switching microphones.
 | `VOX_WHISPER_BIN` | Project-local binary | Override `whisper-cli` path |
 | `VOX_WHISPER_MODEL` | Project-local Q8_0 model | Override Whisper model path |
 | `VOX_WHISPER_VAD_MODEL` | Project-local Silero model | Override VAD model path |
+| `VOX_TELEMETRY` | off | `otlp` or `console` turns on OpenTelemetry traces; see [Telemetry](docs/telemetry.md) |
+| `VOX_TELEMETRY_CAPTURE_CONTENT` | off | `true` adds transcript text and the destination window to those traces |
+
+Vox follows the standard `OTEL_EXPORTER_OTLP_*` variables for where traces go. With `VOX_TELEMETRY` unset, it exports nothing.
 
 ## Benchmarked configuration
 
@@ -502,6 +509,7 @@ Before publishing changes, run `npm run lint`, `npm run typecheck`, and
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Performance evidence and interpretation](docs/performance.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [Telemetry with OpenTelemetry](docs/telemetry.md)
 - [Pinned dependencies and licenses](docs/dependencies.md)
 - [Manual tmux integration checklist](docs/manual-integration.md)
 - [Benchmark dataset and procedure](benchmarks/README.md)

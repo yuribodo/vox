@@ -26,7 +26,12 @@ changes. Results describe this repository at the version and date above.
 ## Security properties
 
 - Dictation inference is local. Network access occurs only when the user
-  explicitly prepares pinned dependencies.
+  explicitly prepares pinned dependencies, or opts in to OpenTelemetry export
+  (`VOX_TELEMETRY`) to an endpoint they choose. Exported spans carry no
+  transcript, window title, audio source or error message unless
+  `VOX_TELEMETRY_CAPTURE_CONTENT=true`; values taken from window titles are
+  length-limited and stripped of control characters, and `vox doctor` redacts
+  credentials in the endpoint URL. See [telemetry](telemetry.md).
 - Transcript text is data, never a shell command, and no insertion path sends
   Enter.
 - Runtime state is private, owned by the current user, and rejects a symlinked

@@ -18,6 +18,27 @@ The Vox application is written in Go. A distributed Vox executable contains
 portions of the Go runtime and standard library under Go's BSD-style license
 and must retain its license notice. See the [Go license](https://go.dev/LICENSE).
 
+## Go modules compiled into Vox
+
+The optional telemetry support links these modules into the `vox` executable.
+Go downloads them from the module proxy at build time, verified by `go.sum`.
+A distributed binary must retain their notices.
+
+| Module | Use | License |
+| --- | --- | --- |
+| [go.opentelemetry.io/otel](https://github.com/open-telemetry/opentelemetry-go) and its `sdk`, `trace`, `metric`, `otlptrace`, `otlptracehttp` and `stdouttrace` modules | Tracing API, SDK and exporters | Apache-2.0; OpenTelemetry Authors |
+| [go.opentelemetry.io/auto/sdk](https://github.com/open-telemetry/opentelemetry-go-instrumentation) | SDK used by the API for auto-instrumentation | Apache-2.0; OpenTelemetry Authors |
+| [go.opentelemetry.io/proto/otlp](https://github.com/open-telemetry/opentelemetry-proto-go) | OTLP protobuf messages | Apache-2.0; OpenTelemetry Authors |
+| [google.golang.org/protobuf](https://github.com/protocolbuffers/protobuf-go) | Protobuf encoding | BSD-3-Clause; Google LLC |
+| [google.golang.org/grpc](https://github.com/grpc/grpc-go) | Status types used by the OTLP exporter | Apache-2.0; gRPC Authors |
+| [google.golang.org/genproto/googleapis](https://github.com/googleapis/go-genproto) | Google API status messages | Apache-2.0; Google LLC |
+| [github.com/grpc-ecosystem/grpc-gateway/v2](https://github.com/grpc-ecosystem/grpc-gateway) | OTLP JSON helpers | BSD-3-Clause; gRPC-Gateway Authors |
+| [github.com/cenkalti/backoff/v5](https://github.com/cenkalti/backoff) | Export retry backoff | MIT; Cenk Altı |
+| [github.com/cespare/xxhash/v2](https://github.com/cespare/xxhash) | Hashing | MIT; Caleb Spare |
+| [github.com/go-logr/logr](https://github.com/go-logr/logr), [stdr](https://github.com/go-logr/stdr) | Internal SDK logging | Apache-2.0; logr Authors |
+| [github.com/google/uuid](https://github.com/google/uuid) | Identifiers | BSD-3-Clause; Google Inc. |
+| [golang.org/x/net](https://cs.opensource.google/go/x/net), [x/sys](https://cs.opensource.google/go/x/sys), [x/text](https://cs.opensource.google/go/x/text) | Networking, system and text support | BSD-3-Clause; The Go Authors |
+
 ## Public website
 
 The landing page uses the following npm dependencies. `npm ci` downloads them
