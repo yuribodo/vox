@@ -17,7 +17,8 @@ Pinned inputs:
 - CMake 4.1.0 Linux x86_64 archive, SHA-256
   `2637dab096e65c7d011ca0504fc0c563f8ffb531919754156ddec4b7a2f8584d`.
 - `ggml-org/whisper.cpp` v1.9.1, Git commit
-  `f049fff95a089aa9969deb009cdd4892b3e74916`.
+  `f049fff95a089aa9969deb009cdd4892b3e74916`, built with the `whisper-cli` and
+  `whisper-server` targets.
 - `ggml-large-v3-turbo-q8_0.bin` from the official whisper.cpp Hugging Face
   repository, immutable revision `5359861c739e955e79d9a303bcbc70fb988958b1`,
   SHA-256 `317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1`.
@@ -28,8 +29,9 @@ Pinned inputs:
 Optional transcript polish (`./scripts/fetch-llm.sh`, after the Whisper script):
 
 - `ggml-org/llama.cpp` release `b11912`, Git commit
-  `961c376a2daa42220ec09663b9bde32c5fba1f70`, built for CUDA 8.6 with only the
-  `llama-completion` target.
+  `961c376a2daa42220ec09663b9bde32c5fba1f70`, built for CUDA 8.6 with the
+  `llama-completion` and `llama-server` targets. `make finetune` also builds
+  `llama-quantize` from the same tree.
 - `s1-mini-q4_k_m.gguf`, "S1-mini" by "Superwhisper", from
   `superwhisper/s1-mini-GGUF`, immutable revision
   `34add00a48a2e5d24e5a4ee5405a99620a3a240c`, SHA-256

@@ -42,6 +42,18 @@ changes. Results describe this repository at the version and date above.
   entries, stores no window titles, and is disabled by `VOX_HISTORY=0`. The
   history window deletes entries by ID and validates the target window ID
   before pasting through the same helper.
+- Warm model servers (`vox warm`) run only after the runtime directory passes
+  the same owner, type, and `0700` checks. whisper-server listens on
+  `127.0.0.1` behind a random 128-bit path token; llama-server listens on
+  `llm.sock` inside the private runtime directory. `warm.json` (`0600`) stores
+  only the supervisor PID, port, and token: clients rebuild the loopback URL,
+  require a 32-hex-digit token and the fixed socket path, and reject symlinked
+  or non-private state. Server stderr goes to `warm.log` (`0600`, truncated on
+  each start); stdout is discarded. Each server runs in its own process group,
+  which the supervisor terminates (SIGKILL after 5 seconds) when it exits or
+  idles out, and the kernel signals it if the supervisor dies. Transport
+  errors are logged without the token URL, and every transcript is reduced to
+  a single line before insertion.
 - External downloads use HTTPS-only redirects, immutable revisions or commits,
   and pinned SHA-256 digests. A dirty whisper.cpp source tree is rejected.
 - CI has read-only repository permissions, no persisted checkout credential,
@@ -87,7 +99,7 @@ changes. Results describe this repository at the version and date above.
    for recovery remain in the private runtime directory after some failures.
    Inspect and delete them after recovery; the login runtime is normally cleared
    at session end. Transcripts also persist outside the runtime directory in
-   the transcript history (see 9).
+   the transcript history (see 10).
 4. **Pinned artifacts still require upstream trust.** Digests prevent unnoticed
    changes but do not prove that CMake, whisper.cpp, the models, CUDA, or drivers
    are free of malicious behavior or vulnerabilities.
@@ -105,16 +117,21 @@ changes. Results describe this repository at the version and date above.
 7. **Captured X11 IDs are best-effort.** Closing a destination window during a
    dictation can cause a safe paste failure; X11 cannot provide the stronger
    destination identity guarantees expected from a modern portal.
-8. **The local account is trusted.** Vox does not defend against malware already
+8. **Warm servers are reachable by the current user.** Any process running as
+   the same user can read the token in `warm.json` or connect to `llm.sock`
+   while the servers are loaded, and other local users can see that a loopback
+   port is open even though its inference and model-loading routes require the
+   token. Set `VOX_WARM=0` to load the models only for each dictation.
+9. **The local account is trusted.** Vox does not defend against malware already
    running as the same user, a compromised desktop session, kernel, or driver.
-9. **Transcript history persists dictated text.** History is on by default.
-   The last 50 transcripts are stored in plaintext in
-   `${XDG_DATA_HOME:-~/.local/share}/vox/history.jsonl` (mode `0600`). The file
-   survives reboots and ends up in home-directory backups. Delete entries or
-   clear it in the history window (`Super+Alt+V`), or run
-   `scripts/vox_history.py clear`. Disable it by setting `VOX_HISTORY=0` in the
-   desktop session environment (for example `~/.xsessionrc`, then log in again);
-   a variable exported in a terminal does not reach the shortcut.
+10. **Transcript history persists dictated text.** History is on by default.
+    The last 50 transcripts are stored in plaintext in
+    `${XDG_DATA_HOME:-~/.local/share}/vox/history.jsonl` (mode `0600`). The file
+    survives reboots and ends up in home-directory backups. Delete entries or
+    clear it in the history window (`Super+Alt+V`), or run
+    `scripts/vox_history.py clear`. Disable it by setting `VOX_HISTORY=0` in the
+    desktop session environment (for example `~/.xsessionrc`, then log in again);
+    a variable exported in a terminal does not reach the shortcut.
 
 ## Publication controls
 

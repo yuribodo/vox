@@ -361,7 +361,8 @@ when switching microphones.
 
 ## Developer accuracy
 
-Every transcript passes through three steps tuned for programmers:
+Every transcript passes through three steps tuned for programmers; an optional
+fourth fine-tunes the step 3 model:
 
 1. **Developer prompt.** Whisper starts from a short developer sentence
    (useEffect, GitHub, npm, kubectl, Claude Code, …), which biases spelling and
@@ -401,7 +402,9 @@ Both stay on this machine. whisper-server listens only on `127.0.0.1` behind
 a random path token stored in the private runtime directory, because it has
 permissive CORS and a model-loading route; llama-server uses a Unix socket in
 the same `0700` directory. If a server is unavailable, Vox runs the one-shot
-binaries as before.
+binaries as before. whisper-server is built by `make fetch-whisper`: if you
+prepared Vox before warm models existed, run it again, otherwise Vox prints a
+notice and keeps using the one-shot binaries.
 
 ## Configuration
 
