@@ -25,7 +25,7 @@ if [[ ! -x "$work/venv/bin/python" ]]; then
 fi
 
 fetch() {
-  curl --fail --location --proto '=https' --tlsv1.2 --retry 10 --retry-all-errors \
+  curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 10 --retry-all-errors \
     --continue-at - --output "$work/s1-mini/$1" "$base_url/$1"
 }
 verify_weights() {
