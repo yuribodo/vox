@@ -344,9 +344,11 @@ func newTranscriber(root string) (asr.Transcriber, error) {
 		}
 	}
 	config := polish.ConfigDir()
+	// A typo in the user's rules must not block recording; keep the defaults.
 	rules, err := polish.LoadRules(filepath.Join(config, "replacements.txt"))
 	if err != nil {
-		return nil, err
+		fmt.Fprintf(os.Stderr, "vox: %v; using only the default replacements\n", err)
+		rules = nil
 	}
 	return polish.Transcriber{
 		Inner:          whisper,

@@ -371,7 +371,8 @@ fourth fine-tunes the step 3 model:
 2. **Deterministic cleanup.** Fillers (`uh`, `um`) and Whisper repetition loops
    are removed, and known mishearings are replaced (`git hub` → `GitHub`,
    `clock code` → `Claude Code`). Add your own as `heard => wanted` lines in
-   `~/.config/vox/replacements.txt`.
+   `~/.config/vox/replacements.txt`; if a line is malformed, Vox prints a
+   warning and uses only the built-in replacements.
 3. **Local LLM polish (optional).** After `make fetch-llm`, S1-mini by
    Superwhisper, a 0.6B model trained only to clean dictation, fixes
    punctuation and capitalization, drops fillers, and resolves
