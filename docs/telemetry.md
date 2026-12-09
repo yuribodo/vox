@@ -22,15 +22,17 @@ read your shell profile.
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `VOX_TELEMETRY` | off | `otlp` exports over OTLP/HTTP protobuf; `console` prints spans to stderr; `off` disables |
+| `OTEL_TRACES_EXPORTER` | | Read only when `VOX_TELEMETRY` is on: `none` turns telemetry off; `otlp` or `console` picks the exporter when `VOX_TELEMETRY` is just `true`/`on`/`1` (an explicit `VOX_TELEMETRY=otlp` or `console` wins); any other value is an error and telemetry stays off |
 | `VOX_TELEMETRY_CAPTURE_CONTENT` | off | `true` adds transcript text, the destination app and window title, the audio source name and full error messages |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | Base URL; Vox appends `/v1/traces` |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | | Full traces URL, used as is |
 | `OTEL_EXPORTER_OTLP_HEADERS` | | Authentication headers, for example `Authorization=Basic ...` |
 | `OTEL_EXPORTER_OTLP_TIMEOUT`, `_COMPRESSION`, `_CERTIFICATE` | SDK defaults | Read by the OpenTelemetry SDK |
 | `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_SERVICE_NAME` | `service.name=vox` | Extra resource attributes, such as `deployment.environment.name=personal` |
-| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | parent based, always on | Standard sampler settings |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | always on, even under an unsampled parent | Standard sampler settings; setting one replaces Vox's default |
 | `OTEL_SDK_DISABLED` | | `true` turns telemetry off whatever else is set |
-| `TRACEPARENT`, `TRACESTATE`, `BAGGAGE` | | A parent process's W3C trace context; Vox continues that trace |
+| `TRACEPARENT`, `TRACESTATE`, `BAGGAGE` | | A parent process's W3C trace context; `vox transcribe` and `vox benchmark` continue that trace |
+| `VOX_TELEMETRY_PROPAGATE` | off | `true` makes every command, including `toggle` and `cancel`, continue the trace in `TRACEPARENT` |
 
 A global `OTEL_EXPORTER_OTLP_ENDPOINT` alone never turns Vox telemetry on, so
 a variable meant for another tool cannot start exporting your dictations.
@@ -43,13 +45,23 @@ front of a backend that needs another protocol.
 An invalid setting never stops a dictation. Vox prints one `vox: telemetry:`
 line and keeps working. Spans are exported in a batch when the command ends,
 with a one-second limit, so an unreachable backend delays the desktop paste by
-at most a second. A telemetry warning is printed before the command's own
-error, so the Flow Bar still shows the real error.
+at most a second. When the limit is hit, Vox says that the export to the
+endpoint (shown without credentials) did not finish and that the unsent spans
+were dropped. A telemetry warning is printed before the command's own error,
+so the Flow Bar still shows the real error.
 
-If a parent process exported `TRACEPARENT` with the sampled flag off (a shell
-started from another instrumented tool, for example), the SDK follows that
-decision and records nothing. `vox doctor` says so. Unset `TRACEPARENT` or set
-`OTEL_TRACES_SAMPLER=always_on`.
+`console` is meant for the command line, such as `vox transcribe` in a
+terminal. The desktop shortcut sends stderr to its own log and shows only the
+last line in the Flow Bar, so use `otlp` there.
+
+A `TRACEPARENT` in the environment usually comes from an unrelated ancestor
+process, such as a shell started by another instrumented tool or agent. So only
+the scripted commands, `vox transcribe` and `vox benchmark`, continue it;
+`vox toggle` and `vox cancel` start their own traces unless you set
+`VOX_TELEMETRY_PROPAGATE=true`. Vox also records spans when that parent is not
+sampled, because you opted in with `VOX_TELEMETRY`. If you set a
+`parentbased_*` value in `OTEL_TRACES_SAMPLER`, the SDK follows the parent's
+decision instead and may record nothing; `vox doctor` says so.
 
 ## What a dictation looks like
 
@@ -89,6 +101,9 @@ Always recorded, never personal:
 | `vox.asr.language`, `vox.asr.vad`, `vox.asr.context_prompt` | inference | Decoder language, VAD on, context prompt used |
 | `vox.asr.latency_ms`, `vox.asr.model_load_ms`, `vox.asr.inference_ms`, `vox.asr.real_time_factor` | inference | whisper.cpp timings |
 | `vox.transcript.characters`, `vox.transcript.words` | inference | Transcript size, not its content |
+| `vox.benchmark.samples` | `vox.benchmark` | Number of samples in the manifest |
+| `vox.benchmark.sample.category` | benchmark sample | The category from your manifest, such as `technical-vocabulary`; it is your own text, so keep it free of personal details |
+| `vox.benchmark.mode` | benchmark sample | `greedy` or `hotwords` |
 
 Only with `VOX_TELEMETRY_CAPTURE_CONTENT=true`:
 
@@ -206,9 +221,10 @@ and window titles are stored there.
 - **Content off by default.** Like the OpenTelemetry GenAI instrumentations,
   OpenLLMetry, OpenInference and the Vercel AI SDK, Vox records message
   content only when asked.
-- **One trace per dictation.** The stop process starts the root span at the
-  recorded start time and links to the start process's span, instead of
-  forging span IDs across processes.
+- **A linked trace per dictation.** The stop process starts the
+  `vox.dictation` root span at the recorded start time, in its own trace, and
+  links it to the start process's `vox.recording.start` span, which is a
+  separate trace, instead of forging span IDs across processes.
 - **Environment propagation.** `TRACEPARENT` follows the OpenTelemetry
   environment-variable carrier specification, so a script that calls Vox can
   place it inside its own trace.

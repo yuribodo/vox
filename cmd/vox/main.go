@@ -50,7 +50,7 @@ Telemetry: off unless VOX_TELEMETRY=otlp or console; see docs/telemetry.md.`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	ctx, shutdownTelemetry := setupTelemetry(ctx)
+	ctx, shutdownTelemetry := setupTelemetry(ctx, os.Args[1:])
 	err := run(ctx, os.Args[1:])
 	// Flush before reporting: the desktop controller shows the last stderr
 	// line, so the command's own error must come after any telemetry warning.
@@ -66,7 +66,7 @@ func main() {
 
 // setupTelemetry enables OpenTelemetry tracing when the user opted in. It
 // never stops a command: a bad configuration is reported and tracing stays off.
-func setupTelemetry(ctx context.Context) (context.Context, func() error) {
+func setupTelemetry(ctx context.Context, args []string) (context.Context, func() error) {
 	config, err := telemetry.ConfigFromEnv(os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "vox: telemetry:", err)
@@ -75,7 +75,9 @@ func setupTelemetry(ctx context.Context) (context.Context, func() error) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "vox: telemetry:", err)
 	}
-	ctx = telemetry.ContextFromEnvironment(ctx, os.Getenv)
+	if len(args) > 0 && telemetry.InheritsTraceContext(args[0], os.Getenv) {
+		ctx = telemetry.ContextFromEnvironment(ctx, os.Getenv)
+	}
 	return telemetry.WithContentCapture(ctx, config.CaptureContent), shutdown
 }
 

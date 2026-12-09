@@ -5,9 +5,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	collectortrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
@@ -47,6 +49,13 @@ func TestConfigFromEnv(t *testing.T) {
 		{name: "capture rejects yes", env: map[string]string{EnvTelemetry: "otlp", EnvCaptureContent: "yes"}, want: Config{Exporter: ExporterOTLP, Endpoint: DefaultTraceEndpoint}},
 		{name: "off", env: map[string]string{EnvTelemetry: "off", EnvCaptureContent: "true"}, want: Config{}},
 		{name: "sdk disabled wins", env: map[string]string{EnvTelemetry: "otlp", "OTEL_SDK_DISABLED": "true"}, want: Config{}},
+		{name: "sdk disabled wins over console and capture", env: map[string]string{EnvTelemetry: "console", EnvCaptureContent: "true", "OTEL_SDK_DISABLED": " TRUE "}, want: Config{}},
+		{name: "traces exporter none is off", env: map[string]string{EnvTelemetry: "otlp", EnvCaptureContent: "true", "OTEL_TRACES_EXPORTER": "none"}, want: Config{}},
+		{name: "traces exporter picks console", env: map[string]string{EnvTelemetry: "on", "OTEL_TRACES_EXPORTER": "console"}, want: Config{Exporter: ExporterConsole}},
+		{name: "traces exporter picks otlp", env: map[string]string{EnvTelemetry: "true", "OTEL_TRACES_EXPORTER": "otlp"}, want: Config{Exporter: ExporterOTLP, Endpoint: DefaultTraceEndpoint}},
+		{name: "explicit vox exporter wins", env: map[string]string{EnvTelemetry: "otlp", "OTEL_TRACES_EXPORTER": "console"}, want: Config{Exporter: ExporterOTLP, Endpoint: DefaultTraceEndpoint}},
+		{name: "traces exporter alone does not enable", env: map[string]string{"OTEL_TRACES_EXPORTER": "otlp"}, want: Config{}},
+		{name: "unsupported traces exporter", env: map[string]string{EnvTelemetry: "otlp", "OTEL_TRACES_EXPORTER": "zipkin"}, wantErr: true},
 		{name: "unknown exporter", env: map[string]string{EnvTelemetry: "datadog"}, wantErr: true},
 		{name: "grpc unsupported", env: map[string]string{EnvTelemetry: "otlp", "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc"}, wantErr: true},
 		{name: "http protobuf accepted", env: map[string]string{EnvTelemetry: "otlp", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "http/protobuf"}, want: Config{Exporter: ExporterOTLP, Endpoint: DefaultTraceEndpoint}},
@@ -87,16 +96,43 @@ func TestDescribeHidesCredentials(t *testing.T) {
 }
 
 func TestDescribeWarnsAboutUnsampledParent(t *testing.T) {
-	unsampled := "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00"
-	got := Config{Exporter: ExporterConsole}.Describe(env(map[string]string{"TRACEPARENT": unsampled}))
-	if !strings.Contains(got, "no spans are recorded") {
-		t.Fatalf("missing warning: %q", got)
+	const prefix = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-"
+	for _, flags := range []string{"00", "02"} {
+		unsampled := prefix + flags
+		// Vox's default sampler records under an unsampled parent.
+		got := Config{Exporter: ExporterConsole}.Describe(env(map[string]string{"TRACEPARENT": unsampled}))
+		if strings.Contains(got, "no spans") || !strings.Contains(got, "continues the trace in TRACEPARENT for transcribe and benchmark") {
+			t.Fatalf("flags %s: unexpected description: %q", flags, got)
+		}
+		// A parent-based sampler the user chose follows the parent.
+		got = Config{Exporter: ExporterConsole}.Describe(env(map[string]string{
+			"TRACEPARENT": unsampled, "OTEL_TRACES_SAMPLER": "parentbased_always_on",
+		}))
+		if !strings.Contains(got, "no spans are recorded") {
+			t.Fatalf("flags %s: missing warning: %q", flags, got)
+		}
 	}
-	got = Config{Exporter: ExporterConsole}.Describe(env(map[string]string{
-		"TRACEPARENT": unsampled, "OTEL_TRACES_SAMPLER": "always_on",
+	got := Config{Exporter: ExporterConsole}.Describe(env(map[string]string{
+		"TRACEPARENT": prefix + "01", "OTEL_TRACES_SAMPLER": "parentbased_always_on", EnvPropagate: "true",
 	}))
-	if strings.Contains(got, "no spans") || !strings.Contains(got, "continues the trace") {
+	if strings.Contains(got, "no spans") || !strings.Contains(got, "for every command") {
 		t.Fatalf("unexpected description: %q", got)
+	}
+	got = Config{Exporter: ExporterConsole}.Describe(env(map[string]string{"TRACEPARENT": "garbage-00"}))
+	if !strings.Contains(got, "invalid and ignored") {
+		t.Fatalf("unexpected description: %q", got)
+	}
+}
+
+func TestInheritsTraceContext(t *testing.T) {
+	none := env(nil)
+	for command, want := range map[string]bool{"transcribe": true, "benchmark": true, "toggle": false, "cancel": false, "doctor": false} {
+		if got := InheritsTraceContext(command, none); got != want {
+			t.Errorf("%s: got %v, want %v", command, got, want)
+		}
+	}
+	if !InheritsTraceContext("toggle", env(map[string]string{EnvPropagate: "true"})) {
+		t.Error("VOX_TELEMETRY_PROPAGATE=true did not extend propagation to toggle")
 	}
 }
 
@@ -222,6 +258,135 @@ func TestSetupExportsOTLPAndContinuesEnvironmentTrace(t *testing.T) {
 	}
 	if got := strings.ToLower(hexString(exported.GetTraceId())); got != parentTrace {
 		t.Fatalf("trace %s did not continue TRACEPARENT %s", got, parentTrace)
+	}
+}
+
+// lockedBuffer is a diagnostics writer that SDK goroutines may share.
+type lockedBuffer struct {
+	mu     sync.Mutex
+	buffer strings.Builder
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
+}
+
+func restoreGlobals(t *testing.T) {
+	t.Helper()
+	previousProvider := otel.GetTracerProvider()
+	previousPropagator := otel.GetTextMapPropagator()
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previousProvider)
+		otel.SetTextMapPropagator(previousPropagator)
+		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) {}))
+	})
+}
+
+// unsetenv removes key for the duration of the test.
+func unsetenv(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "")
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSamplerRecordsUnderUnsampledParent(t *testing.T) {
+	const parentTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
+	carrier := env(map[string]string{"TRACEPARENT": "00-" + parentTrace + "-00f067aa0ba902b7-00"})
+	for _, tc := range []struct {
+		sampler    string
+		wantRecord bool
+	}{
+		{sampler: "", wantRecord: true},
+		{sampler: "parentbased_always_on", wantRecord: false},
+	} {
+		t.Run("sampler="+tc.sampler, func(t *testing.T) {
+			restoreGlobals(t)
+			unsetenv(t, "OTEL_RESOURCE_ATTRIBUTES")
+			if tc.sampler == "" {
+				unsetenv(t, "OTEL_TRACES_SAMPLER")
+			} else {
+				t.Setenv("OTEL_TRACES_SAMPLER", tc.sampler)
+			}
+			output := &lockedBuffer{}
+			shutdown, err := Setup(context.Background(), Config{Exporter: ExporterConsole}, "test", output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, span := Tracer().Start(ContextFromEnvironment(context.Background(), carrier), "vox.test")
+			recording := span.IsRecording()
+			span.End()
+			if err := shutdown(); err != nil {
+				t.Fatal(err)
+			}
+			if recording != tc.wantRecord {
+				t.Fatalf("recording = %v, want %v", recording, tc.wantRecord)
+			}
+			exported := strings.Contains(output.String(), parentTrace)
+			if exported != tc.wantRecord {
+				t.Fatalf("exported = %v, want %v; output %q", exported, tc.wantRecord, output.String())
+			}
+		})
+	}
+}
+
+func TestSetupReportsPartialResource(t *testing.T) {
+	restoreGlobals(t)
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment.name=test,missing-value")
+	output := &lockedBuffer{}
+	shutdown, err := Setup(context.Background(), Config{Exporter: ExporterConsole}, "test", output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "vox: telemetry:") {
+		t.Fatalf("partial resource error not reported: %q", output.String())
+	}
+}
+
+func TestShutdownIsBoundedByUnresponsiveCollector(t *testing.T) {
+	restoreGlobals(t)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Accept the request and never answer.
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	previous := flushTimeout
+	flushTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { flushTimeout = previous })
+
+	shutdown, err := Setup(context.Background(), Config{Exporter: ExporterOTLP, Endpoint: server.URL + "/v1/traces?token=secret"}, "test", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := Tracer().Start(context.Background(), "vox.test")
+	span.End()
+	started := time.Now()
+	err = shutdown()
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("shutdown took %s", elapsed)
+	}
+	if err == nil || !strings.Contains(err.Error(), "did not finish within 100ms") || !strings.Contains(err.Error(), "dropped") {
+		t.Fatalf("unexpected shutdown error: %v", err)
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Fatalf("shutdown error leaks the endpoint query: %v", err)
 	}
 }
 

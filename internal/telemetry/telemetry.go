@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -43,6 +44,7 @@ const (
 	EnvCaptureContent    = "VOX_TELEMETRY_CAPTURE_CONTENT"
 	EnvDestinationApp    = "VOX_TELEMETRY_DESTINATION_APP"
 	EnvDestinationTitle  = "VOX_TELEMETRY_DESTINATION_TITLE"
+	EnvPropagate         = "VOX_TELEMETRY_PROPAGATE"
 	DefaultTraceEndpoint = "http://localhost:4318/v1/traces"
 )
 
@@ -50,6 +52,9 @@ const (
 // The desktop controller pastes only after Vox exits, so a slow or missing
 // backend must never hold a dictation for long.
 const FlushTimeout = time.Second
+
+// flushTimeout is FlushTimeout; tests shorten it.
+var flushTimeout = FlushTimeout
 
 // Exporter names where spans go.
 type Exporter string
@@ -92,6 +97,20 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("%s=%q is not otlp, console, or off; telemetry stays off", EnvTelemetry, value)
 	}
+	// The standard exporter selector: none is a kill switch; otlp or console
+	// chooses the exporter when VOX_TELEMETRY only says "on". An explicit
+	// VOX_TELEMETRY=otlp or console wins, being Vox's own setting.
+	switch exporter := strings.ToLower(strings.TrimSpace(getenv("OTEL_TRACES_EXPORTER"))); exporter {
+	case "":
+	case "none":
+		return Config{}, nil
+	case "otlp", "console":
+		if !explicitExporter(getenv(EnvTelemetry)) {
+			config.Exporter = Exporter(exporter)
+		}
+	default:
+		return Config{}, fmt.Errorf("OTEL_TRACES_EXPORTER=%q is not otlp, console, or none; telemetry stays off", exporter)
+	}
 	if config.Exporter == ExporterOTLP {
 		protocol := strings.TrimSpace(getenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"))
 		if protocol == "" {
@@ -108,6 +127,11 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	return config, nil
 }
 
+func explicitExporter(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	return value == string(ExporterOTLP) || value == string(ExporterConsole)
+}
+
 // Describe summarizes the configuration for `vox doctor` without revealing
 // credentials from the endpoint URL or headers.
 func (c Config) Describe(getenv func(string) string) string {
@@ -121,30 +145,59 @@ func (c Config) Describe(getenv func(string) string) string {
 	if c.Exporter == ExporterConsole {
 		return "console (stderr), " + content + describeParent(getenv)
 	}
+	return "otlp http/protobuf to " + c.destination(getenv) + ", " + content + describeParent(getenv)
+}
+
+// destination is the traces URL without credentials, or "stderr".
+func (c Config) destination(getenv func(string) string) string {
+	if c.Exporter == ExporterConsole {
+		return "stderr"
+	}
 	endpoint := c.Endpoint
 	if endpoint == "" {
 		endpoint = getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
 	}
 	if endpoint != "" {
-		endpoint = redactURL(endpoint)
-	} else {
-		// The SDK appends the signal path to the base endpoint.
-		endpoint = strings.TrimRight(redactURL(getenv("OTEL_EXPORTER_OTLP_ENDPOINT")), "/") + "/v1/traces"
+		return redactURL(endpoint)
 	}
-	return "otlp http/protobuf to " + endpoint + ", " + content + describeParent(getenv)
+	// The SDK appends the signal path to the base endpoint.
+	return strings.TrimRight(redactURL(getenv("OTEL_EXPORTER_OTLP_ENDPOINT")), "/") + "/v1/traces"
 }
 
-// describeParent explains an inherited TRACEPARENT. The SDK follows the
-// parent's sampling decision, so an unsampled parent (a shell started by
-// another instrumented tool, for example) silently drops every Vox span.
+// InheritsTraceContext reports whether command continues a trace from
+// TRACEPARENT. Only the scripted commands do by default: the desktop shortcut
+// runs toggle and cancel, and a TRACEPARENT there usually leaks from an
+// unrelated ancestor shell or agent. VOX_TELEMETRY_PROPAGATE=true extends it
+// to every command.
+func InheritsTraceContext(command string, getenv func(string) string) bool {
+	switch command {
+	case "transcribe", "benchmark":
+		return true
+	}
+	return truthy(getenv(EnvPropagate))
+}
+
+// describeParent explains an inherited TRACEPARENT. Vox records spans under an
+// unsampled parent unless the user chose a parentbased_* sampler, which then
+// drops every Vox span.
 func describeParent(getenv func(string) string) string {
 	parent := strings.TrimSpace(getenv("TRACEPARENT"))
 	if parent == "" {
 		return ""
 	}
-	note := ", continues the trace in TRACEPARENT"
-	if strings.HasSuffix(parent, "-00") && strings.TrimSpace(getenv("OTEL_TRACES_SAMPLER")) == "" {
-		note += " (not sampled there, so no spans are recorded; unset TRACEPARENT or set OTEL_TRACES_SAMPLER=always_on)"
+	commands := "transcribe and benchmark"
+	if truthy(getenv(EnvPropagate)) {
+		commands = "every command"
+	}
+	ctx := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": parent})
+	spanContext := trace.SpanContextFromContext(ctx)
+	if !spanContext.IsValid() {
+		return ", TRACEPARENT is invalid and ignored"
+	}
+	note := ", continues the trace in TRACEPARENT for " + commands
+	sampler := strings.ToLower(strings.TrimSpace(getenv("OTEL_TRACES_SAMPLER")))
+	if !spanContext.IsSampled() && strings.HasPrefix(sampler, "parentbased_") {
+		note += " (not sampled there and OTEL_TRACES_SAMPLER follows the parent, so no spans are recorded; unset TRACEPARENT or set OTEL_TRACES_SAMPLER=always_on)"
 	}
 	return note
 }
@@ -186,12 +239,28 @@ func Setup(ctx context.Context, config Config, version string, diagnostics io.Wr
 	if err != nil && res == nil {
 		return func() error { return nil }, fmt.Errorf("build telemetry resource: %w", err)
 	}
+	if err != nil {
+		// A partial resource, such as a malformed OTEL_RESOURCE_ATTRIBUTES
+		// entry: keep what parsed and say what did not.
+		fmt.Fprintf(diagnostics, "vox: telemetry: %v\n", err)
+	}
 	// The batch processor keeps exports off the dictation path; Shutdown
 	// flushes them before the short-lived process exits.
-	provider := sdktrace.NewTracerProvider(
+	options := []sdktrace.TracerProviderOption{
 		sdktrace.WithBatcher(exporter),
 		sdktrace.WithResource(res),
-	)
+	}
+	if strings.TrimSpace(os.Getenv("OTEL_TRACES_SAMPLER")) == "" {
+		// The SDK default follows the parent's sampling decision. Vox runs
+		// only on an explicit opt-in, and an inherited TRACEPARENT usually
+		// comes from an unrelated ancestor process, so its unsampled flag
+		// must not silently drop every span. OTEL_TRACES_SAMPLER still wins.
+		options = append(options, sdktrace.WithSampler(sdktrace.ParentBased(
+			sdktrace.AlwaysSample(),
+			sdktrace.WithRemoteParentNotSampled(sdktrace.AlwaysSample()),
+		)))
+	}
+	provider := sdktrace.NewTracerProvider(options...)
 	otel.SetTracerProvider(provider)
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
@@ -200,9 +269,14 @@ func Setup(ctx context.Context, config Config, version string, diagnostics io.Wr
 	return func() error {
 		// A fresh context: the command context is cancelled by Ctrl-C, and
 		// the spans describing that interruption should still be flushed.
-		flushCtx, cancel := context.WithTimeout(context.Background(), FlushTimeout)
+		flushCtx, cancel := context.WithTimeout(context.Background(), flushTimeout)
 		defer cancel()
-		return provider.Shutdown(flushCtx)
+		err := provider.Shutdown(flushCtx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("export to %s did not finish within %s; unsent spans were dropped: %w",
+				config.destination(os.Getenv), flushTimeout, err)
+		}
+		return err
 	}, nil
 }
 
