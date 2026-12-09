@@ -73,11 +73,12 @@ press. The first records `vox.recording.start` and stores its span context in
 vox.dictation                        root; starts when recording started
 ├── vox.recording                    how long you spoke
 ├── generate_content <model>         whisper.cpp inference (GenAI conventions)
+├── chat <model>                     S1-mini polish, when installed
 └── vox.output.write | vox.insert.tmux
 ```
 
 `vox cancel` emits `vox.dictation` with outcome `cancelled`. `vox transcribe`
-emits `generate_content <model>` alone. `vox benchmark` emits `vox.benchmark`
+emits the two inference spans alone. `vox benchmark` emits `vox.benchmark`
 with one `vox.benchmark.sample` per sample and mode, each holding its
 inference span and evaluation events.
 
@@ -91,25 +92,29 @@ Always recorded, never personal:
 | Attribute | Span | Meaning |
 | --- | --- | --- |
 | `vox.dictation.outcome` | `vox.dictation` | `written`, `inserted` or `cancelled` |
-| `error.type` | any | Low-cardinality failure: `recording_stop_failed`, `recording_unusable`, `transcription_failed`, `transcription_empty`, `write_failed`, `insert_failed`, `cancel_failed`, `asr_failed` |
+| `error.type` | any | Low-cardinality failure: `recording_stop_failed`, `recording_unusable`, `transcription_failed`, `transcription_empty`, `write_failed`, `insert_failed`, `cancel_failed`, `asr_failed`; on the polish span `guard_invented_words`, `guard_dropped_words`, `empty_output`, `timeout` or `llm_failed`, after which Vox keeps the Whisper text |
 | `vox.destination.kind` | `vox.dictation` | `file` or `tmux` |
 | `vox.audio.duration_ms` | `vox.recording`, inference | Audio length |
-| `gen_ai.operation.name` | inference | `generate_content` |
-| `gen_ai.provider.name` | inference | `whisper.cpp` |
-| `gen_ai.request.model` | inference | For example `large-v3-turbo-q8_0` |
+| `gen_ai.operation.name` | inference | `generate_content` for Whisper, `chat` for the polish |
+| `gen_ai.provider.name` | inference | `whisper.cpp` or `llama.cpp` |
+| `gen_ai.request.model` | inference | For example `large-v3-turbo-q8_0`, or `s1-mini-vox-q4_k_m` for the fine-tune and `s1-mini-q4_k_m` for the base model |
 | `gen_ai.output.type` | inference | `text` |
-| `vox.asr.language`, `vox.asr.vad`, `vox.asr.context_prompt` | inference | Decoder language, VAD on, context prompt used |
+| `vox.asr.language`, `vox.asr.vad`, `vox.asr.context_prompt`, `vox.asr.vocabulary` | Whisper | Decoder language, VAD on, any initial prompt used, user vocabulary used |
 | `vox.asr.latency_ms`, `vox.asr.model_load_ms`, `vox.asr.inference_ms`, `vox.asr.real_time_factor` | inference | whisper.cpp timings |
-| `vox.transcript.characters`, `vox.transcript.words` | inference | Transcript size, not its content |
+| `vox.transcript.characters`, `vox.transcript.words` | Whisper | Raw transcript size, not its content |
+| `vox.warm.used`, `vox.warm.wait_ms` | Whisper, polish | Whether a warm whisper-server or llama-server answered, and how long Vox waited for it to finish loading |
+| `vox.polish.latency_ms`, `vox.polish.input_words`, `vox.polish.output_words` | polish | Polish time and text size before and after |
+| `vox.polish.accepted` | polish | `false` when the guard or the model failed and the Whisper text was kept |
 | `vox.benchmark.samples` | `vox.benchmark` | Number of samples in the manifest |
 | `vox.benchmark.sample.category` | benchmark sample | The category from your manifest, such as `technical-vocabulary`; it is your own text, so keep it free of personal details |
-| `vox.benchmark.mode` | benchmark sample | `greedy` or `hotwords` |
+| `vox.benchmark.mode` | benchmark sample | `greedy`, `polished` or `hotwords` |
 
 Only with `VOX_TELEMETRY_CAPTURE_CONTENT=true`:
 
 | Attribute | Span | Meaning |
 | --- | --- | --- |
-| `gen_ai.output.messages` | inference | The transcript, in the GenAI output-messages JSON shape |
+| `gen_ai.output.messages` | inference | The Whisper transcript, or the polished text, in the GenAI output-messages JSON shape |
+| `gen_ai.input.messages` | polish | The cleaned Whisper text sent to S1-mini |
 | `vox.destination.app` | `vox.dictation` | X11 window class of the target window, such as `firefox` |
 | `vox.destination.title` | `vox.dictation` | Target window title, such as `Inbox - Gmail — Mozilla Firefox` |
 | `vox.audio.source` | `vox.dictation` | PipeWire source name |
