@@ -2,7 +2,7 @@
 
 Vox can describe each dictation as an OpenTelemetry trace. It is **off by
 default**. When you turn it on, you choose where the spans go: a local
-collector, Jaeger, Arize Phoenix, Langfuse or anything else that accepts
+collector, Jaeger, Arize Phoenix, Langfuse, LangSmith or anything else that accepts
 OTLP. Vox ships no backend and sends nothing anywhere on its own.
 
 Transcript text and window titles are a second, separate opt-in.
@@ -176,6 +176,19 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=https://cloud.langfuse.com/api/public/otel
 export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic $(printf '%s' "$LANGFUSE_PUBLIC_KEY:$LANGFUSE_SECRET_KEY" | base64 -w0)"
 ```
 
+### LangSmith
+
+LangSmith maps the `gen_ai.*` attributes to its run fields (model, output
+messages, token usage).
+
+```bash
+export VOX_TELEMETRY=otlp
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://api.smith.langchain.com/otel/v1/traces
+export OTEL_EXPORTER_OTLP_HEADERS="x-api-key=$LANGSMITH_API_KEY,Langsmith-Project=vox"
+```
+
+Use `https://eu.api.smith.langchain.com/otel/v1/traces` for the EU region.
+
 Anything you send to a hosted backend leaves your machine. Leave
 `VOX_TELEMETRY_CAPTURE_CONTENT` off unless you accept that your transcripts
 and window titles are stored there.
@@ -200,6 +213,12 @@ and window titles are stored there.
   environment-variable carrier specification, so a script that calls Vox can
   place it inside its own trace.
 
-The SDK adds about 16 MB to the binary (mostly gRPC and protobuf packages that
-the OTLP exporter links even for HTTP) and about 2 ms to process start. There
+The SDK adds about 17 MB to the binary and about 2 ms to process start.
+Measured with Go 1.26 on linux/amd64: `net/http` and TLS add about 2.5 MB,
+the SDK and console exporter about 0.7 MB, the OTLP protobuf messages about
+2.5 MB, and the gRPC, genproto and grpc-gateway packages that the upstream
+OTLP/HTTP exporter imports for status and retry types about 7.5 MB, even
+though Vox never speaks gRPC. The rest is exporter and SDK code that links
+once Vox calls it. Building with `-ldflags="-s -w"` drops debug symbols and
+shrinks the whole binary by about a third. There
 are no metrics or logs signals yet.
