@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -139,5 +140,52 @@ func TestPolishFromServerReturnsSingleLine(t *testing.T) {
 	}
 	if result.Text != "Run the tests. Then push it to GitHub." || strings.ContainsAny(result.Text, "\r\n") {
 		t.Fatalf("got %q", result.Text)
+	}
+}
+
+// fakeCompletion records how llama-completion was called and answers.
+const fakeCompletion = `#!/bin/sh
+printf '%s\n' "$@" > "$FAKE_OUT/args"
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-f" ]; then prompt="$2"; fi
+  shift
+done
+stat -c '%a' "$prompt" "$(dirname "$prompt")" | tr '\n' ' ' > "$FAKE_OUT/modes"
+cat "$prompt" > "$FAKE_OUT/prompt"
+printf '%s' "$prompt" > "$FAKE_OUT/path"
+printf 'Push it to GitHub.\n[end of text]\n'
+`
+
+func TestPolishCLIKeepsTranscriptOutOfArgv(t *testing.T) {
+	out := t.TempDir()
+	binary := filepath.Join(t.TempDir(), "llama-completion")
+	if err := os.WriteFile(binary, []byte(fakeCompletion), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_OUT", out)
+	text := "push it to git hub"
+	polished, err := LLM{Binary: binary, Model: "model.gguf", Timeout: 5 * time.Second}.Polish(context.Background(), text)
+	if err != nil || polished != "Push it to GitHub." {
+		t.Fatalf("polished = %q, err = %v", polished, err)
+	}
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if args := read("args"); strings.Contains(args, "git hub") || !strings.Contains(args, "-f\n") {
+		t.Fatalf("transcript must not appear in argv:\n%s", args)
+	}
+	// llama.cpp drops one trailing newline from -f, leaving the exact prompt.
+	if prompt := read("prompt"); prompt != chatPrompt(text)+"\n" {
+		t.Fatalf("prompt file = %q", prompt)
+	}
+	if modes := strings.TrimSpace(read("modes")); modes != "600 700" {
+		t.Fatalf("prompt file and directory modes = %q, want 600 700", modes)
+	}
+	if _, err := os.Stat(filepath.Dir(read("path"))); !os.IsNotExist(err) {
+		t.Fatalf("prompt directory must be removed, stat err = %v", err)
 	}
 }

@@ -124,6 +124,21 @@ func (l LLM) complete(ctx context.Context, text string, limit int) (string, erro
 			}
 		}
 	}
+	// Pass the transcript in a private file, not in argv, where any process
+	// of any user could read it from /proc.
+	dir, err := os.MkdirTemp("", "vox-polish-*")
+	if err != nil {
+		return "", fmt.Errorf("polish: create private prompt directory: %w", err)
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("polish: protect prompt directory: %w", err)
+	}
+	promptPath := filepath.Join(dir, "prompt.txt")
+	// llama.cpp's -f drops one trailing newline; add one so the prompt is exact.
+	if err := writePrivateFile(promptPath, chatPrompt(text)+"\n"); err != nil {
+		return "", fmt.Errorf("polish: write prompt: %w", err)
+	}
 	cmd := exec.CommandContext(ctx, l.Binary,
 		"-m", l.Model,
 		"-no-cnv", "--no-display-prompt", "--simple-io", "--no-warmup",
@@ -131,7 +146,7 @@ func (l LLM) complete(ctx context.Context, text string, limit int) (string, erro
 		// as many layers as free VRAM allows instead of failing.
 		"-fitt", "256", "-c", "2048", "-b", "512", "-ub", "256", "--temp", "0",
 		"-n", strconv.Itoa(limit),
-		"-p", chatPrompt(text),
+		"-f", promptPath,
 	)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -140,6 +155,18 @@ func (l LLM) complete(ctx context.Context, text string, limit int) (string, erro
 		return "", fmt.Errorf("polish: llama.cpp failed: %w: %s", err, tail(stderr.String(), 600))
 	}
 	return stdout.String(), nil
+}
+
+func writePrivateFile(path, content string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.WriteString(content); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 func serverComplete(ctx context.Context, client *http.Client, prompt string, limit int) (string, error) {

@@ -97,7 +97,11 @@ changes. Results describe this repository at the version and date above.
 6. **Context prompts appear in process arguments.** Hotword/context vocabulary is
    passed to whisper.cpp as an argument and may be visible to other processes
    with permission to inspect the user's process list. Do not put secrets in a
-   hotword file.
+   hotword file. The warm whisper-server receives the same prompt over its
+   loopback HTTP request instead. Transcripts themselves never appear in
+   process arguments: the one-shot LLM polish reads its prompt from a `0600`
+   file in a new private `0700` temporary directory that is removed after the
+   run, and the warm llama-server receives it over its private Unix socket.
 7. **Captured X11 IDs are best-effort.** Closing a destination window during a
    dictation can cause a safe paste failure; X11 cannot provide the stronger
    destination identity guarantees expected from a modern portal.
