@@ -22,7 +22,9 @@ if os.environ["FAKE_MODE"] == "exit":
     sys.exit(3)
 if os.environ["FAKE_MODE"] == "stubborn":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-grandchild = subprocess.Popen(["sleep", "1000"])
+# In "orphan" mode only the grandchild ignores SIGTERM and outlives the leader.
+ignore = (lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN)) if os.environ["FAKE_MODE"] == "orphan" else None
+grandchild = subprocess.Popen(["sleep", "1000"], preexec_fn=ignore)
 with open(os.environ["FAKE_PIDS"], "w") as f:
     f.write("%d %d" % (os.getpid(), grandchild.pid))
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -134,6 +136,14 @@ func TestServeKillsServerThatIgnoresSIGTERM(t *testing.T) {
 	if time.Since(started) > 15*time.Second {
 		t.Fatal("SIGKILL escalation took too long")
 	}
+}
+
+func TestServeKillsGroupAfterLeaderExits(t *testing.T) {
+	config, pids := fakeConfig(t, "orphan")
+	previous := killGrace
+	killGrace = 300 * time.Millisecond
+	defer func() { killGrace = previous }()
+	assertStopped(t, config, serveUntilReadyThenCancel(t, config, pids))
 }
 
 func TestServeReportsServerThatExitsWhileLoading(t *testing.T) {

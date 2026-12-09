@@ -196,7 +196,9 @@ type child struct {
 var killGrace = 5 * time.Second
 
 // stopChildren terminates each child's process group, escalates to SIGKILL
-// after killGrace, and returns once every child has been reaped.
+// after killGrace, and returns once every child has been reaped. Each group
+// gets SIGKILL even when its leader exited in time, so nothing a server
+// spawned outlives it.
 func stopChildren(children []child) {
 	for _, c := range children {
 		signalGroup(c, syscall.SIGTERM)
@@ -208,7 +210,6 @@ func stopChildren(children []child) {
 		if !expired {
 			select {
 			case <-c.done:
-				continue
 			case <-timer.C:
 				expired = true
 			}
@@ -218,12 +219,12 @@ func stopChildren(children []child) {
 	}
 }
 
+// signalGroup signals the child's whole process group, also after its leader
+// was reaped: the kernel does not reuse a group ID while any member is alive,
+// and an empty group fails with ESRCH, which is ignored. Callers signal only
+// right after the leader exits, never a group reaped long ago.
 func signalGroup(c child, signal syscall.Signal) {
-	select {
-	case <-c.done: // reaped: its group ID may already belong to someone else
-	default:
-		_ = syscall.Kill(-c.cmd.Process.Pid, signal)
-	}
+	_ = syscall.Kill(-c.cmd.Process.Pid, signal)
 }
 
 func waitHealthy(ctx context.Context, state State, exited <-chan error) error {
