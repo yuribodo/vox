@@ -402,8 +402,12 @@ idle minutes both servers exit and release the GPU memory (about 1.9 GiB).
 Both stay on this machine. whisper-server listens only on `127.0.0.1` behind
 a random path token stored in the private runtime directory, because it has
 permissive CORS and a model-loading route; llama-server uses a Unix socket in
-the same `0700` directory. If a server is unavailable, Vox runs the one-shot
-binaries as before. If llama-server fails to load, whisper-server stays warm
+the same `0700` directory. The token is also on whisper-server's command line,
+so other users of the same machine can read it unless `/proc` is mounted with
+`hidepid=2`, and could then transcribe with or swap your loaded model: on a
+shared multi-user machine, set `VOX_WARM=0` (see residual risk 8 in
+[the security audit](docs/security-audit.md)). If a server is unavailable,
+Vox runs the one-shot binaries as before. If llama-server fails to load, whisper-server stays warm
 and polish runs one-shot. If the warm servers fail, the reason is appended to
 `warm.log` in the runtime directory, and Vox uses the one-shot binaries for
 the next 10 minutes instead of retrying on every dictation (delete

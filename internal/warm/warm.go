@@ -123,7 +123,14 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 		return err
 	}
 	// whisper-server only listens on TCP and has a /load route and permissive
-	// CORS, so every route sits behind a secret prefix only Vox can read.
+	// CORS, so every route sits behind a secret prefix. The pinned
+	// whisper-server takes the prefix only as --request-path, so it is in the
+	// process's command line: other local users can read it from
+	// /proc/<pid>/cmdline unless /proc is mounted with hidepid=2, and could
+	// then call /<token>/inference and /<token>/load as this user. Shared
+	// multi-user machines should set VOX_WARM=0. The proper fix is a small
+	// patch so whisper-server reads the prefix from an owner-only source such
+	// as an environment variable.
 	state := State{PID: os.Getpid(), Port: port, Token: hex.EncodeToString(token)}
 	prefix := "/" + state.Token
 	public := filepath.Join(cfg.Dir, "warm-public")

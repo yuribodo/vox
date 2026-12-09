@@ -14,7 +14,10 @@ import (
 // The supervisor picks a free port, but whisper-server binds it only after
 // loading its model. Until then another local user could bind the port and
 // collect the secret token from the health poll, so the poll waits until
-// every listener on the port is a socket of the whisper-server process.
+// every listener on the port is a socket of the whisper-server process. This
+// closes only that path: the token is also on whisper-server's command line,
+// which other local users can read unless /proc is mounted with hidepid=2
+// (see the --request-path comment in warm.go).
 
 type listener struct {
 	uid   int
