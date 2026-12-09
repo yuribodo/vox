@@ -132,9 +132,7 @@ func Serve(ctx context.Context, cfg Config) error {
 	start := func(binary string, args ...string) error {
 		cmd := exec.Command(binary, args...)
 		cmd.Stderr = logFile // stdout may echo transcripts; never keep it
-		// A group of its own lets cleanup reach anything the server spawns, and
-		// Pdeathsig stops it if the supervisor dies without cleaning up.
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
+		cmd.SysProcAttr = serverProcAttr()
 		if err := cmd.Start(); err != nil {
 			return err
 		}
