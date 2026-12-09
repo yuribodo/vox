@@ -153,19 +153,11 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 		}
 	}()
 	start := func(name, binary string, args ...string) (*child, error) {
-		cmd := exec.Command(binary, args...)
-		cmd.Stderr = logFile // stdout may echo transcripts; never keep it
-		cmd.SysProcAttr = serverProcAttr()
-		if err := cmd.Start(); err != nil {
-			return nil, fmt.Errorf("start %s: %w", name, err)
+		c, err := startChild(name, logFile, binary, args...)
+		if err == nil {
+			children = append(children, c)
 		}
-		c := &child{name: name, cmd: cmd, done: make(chan struct{})}
-		children = append(children, c)
-		go func() {
-			c.err = cmd.Wait() // the only Wait for this child
-			close(c.done)
-		}()
-		return c, nil
+		return c, err
 	}
 	whisper, err := start("whisper-server", cfg.WhisperServer, "-m", cfg.WhisperModel, "--vad", "-vm", cfg.VADModel,
 		"-l", cfg.Language, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--request-path", prefix, "--public", public)
@@ -233,20 +225,45 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 type child struct {
 	name string
 	cmd  *exec.Cmd
-	done chan struct{} // closed once the child has been reaped
+	done chan struct{} // closed once the child and its group are gone
 	err  error         // Wait's result, set before done is closed
+}
+
+// startChild starts a server in a process group of its own. Its reaper
+// goroutine is the only Wait for it: as soon as the leader exits, the reaper
+// sends SIGKILL to the whole group, so nothing the server spawned outlives
+// it, and only then closes done. Nothing signals the group after that, when
+// its ID could belong to an unrelated process.
+func startChild(name string, stderr io.Writer, binary string, args ...string) (*child, error) {
+	cmd := exec.Command(binary, args...)
+	cmd.Stderr = stderr // stdout may echo transcripts; never keep it
+	cmd.SysProcAttr = serverProcAttr()
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start %s: %w", name, err)
+	}
+	c := &child{name: name, cmd: cmd, done: make(chan struct{})}
+	go func() {
+		c.err = cmd.Wait()
+		// The leader was reaped a moment ago. Its group ID stays reserved
+		// while any member lives, and the kernel hands out PIDs cyclically,
+		// so an empty group fails with ESRCH rather than reaching a new one.
+		signalGroup(c, syscall.SIGKILL)
+		close(c.done)
+	}()
+	return c, nil
 }
 
 // killGrace is how long children get to exit after SIGTERM before SIGKILL.
 var killGrace = 5 * time.Second
 
-// stopChildren terminates each child's process group, escalates to SIGKILL
-// after killGrace, and returns once every child has been reaped. Each group
-// gets SIGKILL even when its leader exited in time, so nothing a server
-// spawned outlives it.
+// stopChildren terminates each running child's process group, escalates to
+// SIGKILL after killGrace, and returns once every child has been reaped. A
+// child whose done is closed is skipped: its reaper already killed its group.
 func stopChildren(children []*child) {
 	for _, c := range children {
-		signalGroup(c, syscall.SIGTERM)
+		if running(c) {
+			signalGroup(c, syscall.SIGTERM)
+		}
 	}
 	timer := time.NewTimer(killGrace)
 	defer timer.Stop()
@@ -259,17 +276,29 @@ func stopChildren(children []*child) {
 				expired = true
 			}
 		}
-		signalGroup(c, syscall.SIGKILL)
+		if running(c) {
+			signalGroup(c, syscall.SIGKILL)
+		}
 		<-c.done
 	}
 }
 
-// signalGroup signals the child's whole process group, also after its leader
-// was reaped: the kernel does not reuse a group ID while any member is alive,
-// and an empty group fails with ESRCH, which is ignored. Callers signal only
-// right after the leader exits, never a group reaped long ago.
+func running(c *child) bool {
+	select {
+	case <-c.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// killGroup is replaced in tests to record signals.
+var killGroup = func(pgid int, signal syscall.Signal) { _ = syscall.Kill(-pgid, signal) }
+
+// signalGroup signals the child's whole process group. Callers signal only
+// while done is open, that is before or right after the leader is reaped.
 func signalGroup(c *child, signal syscall.Signal) {
-	_ = syscall.Kill(-c.cmd.Process.Pid, signal)
+	killGroup(c.cmd.Process.Pid, signal)
 }
 
 // loadTimeout bounds model loading; tests shorten it.

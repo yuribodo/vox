@@ -61,9 +61,10 @@ changes. Results describe this repository at the version and date above.
   stdout is discarded. A failed supervisor writes a private `warm.failed`
   marker, and clients skip the warm servers for 10 minutes after it. Each
   server runs in its own process group, which the supervisor terminates
-  (SIGKILL after 5 seconds, also sent to the group after its leader exits)
-  when it exits or idles out, and the kernel signals it if the supervisor
-  dies. Transport errors are logged without the token URL, and every
+  (SIGKILL after 5 seconds) when it exits or idles out, and the kernel
+  signals it if the supervisor dies. The moment a server's leader exits, for
+  any reason, the supervisor sends SIGKILL to its group and never signals that
+  group again, so a group ID reused later is never hit. Transport errors are logged without the token URL, and every
   transcript is reduced to a single line before insertion.
 - External downloads use HTTPS-only redirects, immutable revisions or commits,
   and pinned SHA-256 digests. A dirty whisper.cpp source tree is rejected.
