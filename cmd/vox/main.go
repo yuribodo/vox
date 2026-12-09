@@ -322,8 +322,10 @@ func newTranscriber(root string) (asr.Transcriber, error) {
 	whisperConfig.Server = func(ctx context.Context) string {
 		// A short recording can stop before the servers finish loading. Wait
 		// rather than fall back: the CLI cannot fit beside them in 4 GiB VRAM.
-		state, _ := warm.Ready(ctx, dir, 30*time.Second)
-		return state.WhisperURL
+		if state, ok := warm.Ready(ctx, dir, 30*time.Second); ok {
+			return state.WhisperURL()
+		}
+		return ""
 	}
 	whisper, err := asr.NewWhisperCPP(whisperConfig)
 	if err != nil {

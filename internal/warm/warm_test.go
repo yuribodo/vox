@@ -3,9 +3,14 @@ package warm
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
+
+const testToken = "0123456789abcdef0123456789abcdef"
 
 func TestReadyIgnoresMissingAndDeadSupervisors(t *testing.T) {
 	dir := t.TempDir()
@@ -13,7 +18,7 @@ func TestReadyIgnoresMissingAndDeadSupervisors(t *testing.T) {
 		t.Fatal("no state must not be ready")
 	}
 	// PID 2^22+1 is above Linux's pid_max, so it can never be alive.
-	if err := writeState(dir, State{PID: 4194305, Ready: true, WhisperURL: "http://x"}); err != nil {
+	if err := writeState(dir, State{PID: 4194305, Ready: true, Port: 1, Token: testToken}); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now()
@@ -24,24 +29,113 @@ func TestReadyIgnoresMissingAndDeadSupervisors(t *testing.T) {
 
 func TestReadyWaitsForLoadingSupervisorAndTouches(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeState(dir, State{PID: os.Getpid()}); err != nil {
+	if err := writeState(dir, State{PID: os.Getpid(), Port: 1, Token: testToken}); err != nil {
 		t.Fatal(err)
 	}
 	go func() {
 		time.Sleep(150 * time.Millisecond)
-		_ = writeState(dir, State{PID: os.Getpid(), Ready: true, WhisperURL: "http://127.0.0.1:1/t"})
+		_ = writeState(dir, State{PID: os.Getpid(), Ready: true, Port: 1, Token: testToken})
 	}()
 	state, ok := Ready(context.Background(), dir, 2*time.Second)
-	if !ok || state.WhisperURL != "http://127.0.0.1:1/t" {
+	if !ok || state.WhisperURL() != "http://127.0.0.1:1/"+testToken {
 		t.Fatalf("state=%+v ok=%v", state, ok)
 	}
 	if _, err := os.Stat(usedPath(dir)); err != nil {
 		t.Fatal("Ready must record use for the idle timer")
 	}
-	if err := writeState(dir, State{PID: os.Getpid()}); err != nil {
+	if err := writeState(dir, State{PID: os.Getpid(), Port: 1, Token: testToken}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := Ready(context.Background(), dir, 0); ok {
 		t.Fatal("a loading supervisor with no wait must fall back")
+	}
+}
+
+func TestReadyRejectsTamperedState(t *testing.T) {
+	dir := t.TempDir()
+	valid := State{PID: os.Getpid(), Ready: true, Port: 8080, Token: testToken, LLMSocket: filepath.Join(dir, "llm.sock")}
+	if err := writeState(dir, valid); err != nil {
+		t.Fatal(err)
+	}
+	if state, ok := Ready(context.Background(), dir, 0); !ok || state.LLMSocket != valid.LLMSocket {
+		t.Fatalf("valid state rejected: %+v", state)
+	}
+	tampered := map[string]string{
+		"old whisper_url": `{"pid":%d,"ready":true,"whisper_url":"http://evil.example/x"}`,
+		"token path":      `{"pid":%d,"ready":true,"port":8080,"token":"../../load?x=0123456789abcdef0"}`,
+		"short token":     `{"pid":%d,"ready":true,"port":8080,"token":"abc"}`,
+		"port":            `{"pid":%d,"ready":true,"port":70000,"token":"` + testToken + `"}`,
+		"socket":          `{"pid":%d,"ready":true,"port":8080,"token":"` + testToken + `","llm_socket":"/tmp/other.sock"}`,
+	}
+	for name, format := range tampered {
+		data := strings.Replace(format, "%d", strconv.Itoa(os.Getpid()), 1)
+		if err := os.WriteFile(statePath(dir), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := Ready(context.Background(), dir, 0); ok {
+			t.Errorf("%s: tampered state accepted", name)
+		}
+	}
+	if err := writeState(dir, valid); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(statePath(dir), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Ready(context.Background(), dir, 0); ok {
+		t.Error("a non-private warm.json must be rejected")
+	}
+	if err := os.Remove(statePath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "warm.json")
+	if err := writeState(filepath.Dir(other), valid); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, statePath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Ready(context.Background(), dir, 0); ok {
+		t.Error("a symlinked warm.json must be rejected")
+	}
+}
+
+func TestRuntimeDirMustBePrivate(t *testing.T) {
+	real := t.TempDir()
+	if err := writeState(real, State{PID: os.Getpid(), Ready: true, Port: 1, Token: testToken}); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "vox")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Ready(context.Background(), link, 0); ok {
+		t.Error("Ready must reject a symlinked runtime directory")
+	}
+	if err := Start(link, "/nonexistent/vox"); err == nil {
+		t.Error("Start must reject a symlinked runtime directory")
+	}
+	if err := Serve(context.Background(), Config{Dir: link}); err == nil {
+		t.Error("Serve must reject a symlinked runtime directory")
+	}
+	// A directory owned by another user is never accepted.
+	foreign := "/"
+	if os.Getuid() == 0 {
+		foreign = filepath.Join(t.TempDir(), "vox")
+		if err := os.Mkdir(foreign, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(foreign, 65534, 65534); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := Ready(context.Background(), foreign, 0); ok {
+		t.Error("Ready must reject a foreign runtime directory")
+	}
+	if err := Start(foreign, "/nonexistent/vox"); err == nil {
+		t.Error("Start must reject a foreign runtime directory")
+	}
+	if err := Serve(context.Background(), Config{Dir: foreign}); err == nil {
+		t.Error("Serve must reject a foreign runtime directory")
 	}
 }

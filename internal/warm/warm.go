@@ -12,21 +12,46 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/yuribodo/vox/internal/toggle"
 )
 
+// State is the supervisor's warm.json. Clients never take a URL or socket path
+// from it: the whisper-server URL is rebuilt from a validated port and token,
+// and the llama-server socket must be llm.sock in the same private directory.
 type State struct {
-	PID        int    `json:"pid"`
-	Ready      bool   `json:"ready"`
-	WhisperURL string `json:"whisper_url"`
-	LLMSocket  string `json:"llm_socket,omitempty"`
+	PID       int    `json:"pid"`
+	Ready     bool   `json:"ready"`
+	Port      int    `json:"port"`
+	Token     string `json:"token"`
+	LLMSocket string `json:"llm_socket,omitempty"`
+}
+
+// WhisperURL is the whisper-server base URL, secret path prefix included.
+func (s State) WhisperURL() string {
+	return fmt.Sprintf("http://127.0.0.1:%d/%s", s.Port, s.Token)
+}
+
+var tokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+func (s State) validate(dir string) error {
+	if s.PID <= 0 || s.Port < 1 || s.Port > 65535 || !tokenPattern.MatchString(s.Token) {
+		return errors.New("warm state has an invalid PID, port, or token")
+	}
+	if s.LLMSocket != "" && s.LLMSocket != llmSocketPath(dir) {
+		return errors.New("warm state names an unexpected LLM socket")
+	}
+	return nil
 }
 
 type Config struct {
@@ -43,13 +68,15 @@ type Config struct {
 func statePath(dir string) string { return filepath.Join(dir, "warm.json") }
 func usedPath(dir string) string  { return filepath.Join(dir, "warm.used") }
 
+func llmSocketPath(dir string) string { return filepath.Join(dir, "llm.sock") }
+
 // Serve runs the supervisor until the servers are idle for cfg.Idle. It
 // returns at once when another supervisor already holds the lock.
 func Serve(ctx context.Context, cfg Config) error {
-	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
+	if err := toggle.EnsurePrivateDir(cfg.Dir); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(cfg.Dir, "warm.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(filepath.Join(cfg.Dir, "warm.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
@@ -68,13 +95,13 @@ func Serve(ctx context.Context, cfg Config) error {
 	}
 	// whisper-server only listens on TCP and has a /load route and permissive
 	// CORS, so every route sits behind a secret prefix only Vox can read.
-	prefix := "/" + hex.EncodeToString(token)
+	state := State{PID: os.Getpid(), Port: port, Token: hex.EncodeToString(token)}
+	prefix := "/" + state.Token
 	public := filepath.Join(cfg.Dir, "warm-public")
 	if err := os.MkdirAll(public, 0o700); err != nil {
 		return err
 	}
-	state := State{PID: os.Getpid(), WhisperURL: fmt.Sprintf("http://127.0.0.1:%d%s", port, prefix)}
-	logFile, err := os.OpenFile(filepath.Join(cfg.Dir, "warm.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	logFile, err := os.OpenFile(filepath.Join(cfg.Dir, "warm.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
@@ -110,7 +137,7 @@ func Serve(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("start whisper-server: %w", err)
 	}
 	if cfg.LlamaServer != "" && cfg.LLMModel != "" {
-		state.LLMSocket = filepath.Join(cfg.Dir, "llm.sock")
+		state.LLMSocket = llmSocketPath(cfg.Dir)
 		_ = os.Remove(state.LLMSocket)
 		// Same VRAM-safe sizing as the one-shot polish; a Unix socket keeps it private.
 		if err := start(cfg.LlamaServer, "-m", cfg.LLMModel, "--host", state.LLMSocket, "--port", "1",
@@ -151,7 +178,7 @@ func waitHealthy(ctx context.Context, state State, exited <-chan error) error {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	for {
-		if healthy(ctx, http.DefaultClient, state.WhisperURL+"/health") &&
+		if healthy(ctx, http.DefaultClient, state.WhisperURL()+"/health") &&
 			(state.LLMSocket == "" || healthy(ctx, UnixClient(state.LLMSocket), "http://unix/health")) {
 			return nil
 		}
@@ -202,7 +229,16 @@ func writeState(dir string, state State) error {
 		return err
 	}
 	temporary := statePath(dir) + ".tmp"
-	if err := os.WriteFile(temporary, data, 0o600); err != nil {
+	_ = os.Remove(temporary)
+	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
 		return err
 	}
 	return os.Rename(temporary, statePath(dir))
@@ -216,14 +252,24 @@ func Touch(dir string) {
 	}
 }
 
-// read returns the state of a live supervisor.
+// read returns the state of a live supervisor. The caller has checked that
+// dir is private; warm.json must be a private regular file with valid fields.
 func read(dir string) (State, bool) {
-	data, err := os.ReadFile(statePath(dir))
+	info, err := os.Lstat(statePath(dir))
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > 4096 {
+		return State{}, false
+	}
+	file, err := os.OpenFile(statePath(dir), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return State{}, false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 4096))
 	if err != nil {
 		return State{}, false
 	}
 	var state State
-	if json.Unmarshal(data, &state) != nil || state.PID <= 0 || syscall.Kill(state.PID, 0) != nil {
+	if json.Unmarshal(data, &state) != nil || state.validate(dir) != nil || syscall.Kill(state.PID, 0) != nil {
 		return State{}, false
 	}
 	return state, true
@@ -231,6 +277,9 @@ func read(dir string) (State, bool) {
 
 // Start launches a detached supervisor unless one is already running.
 func Start(dir, executable string) error {
+	if err := toggle.EnsurePrivateDir(dir); err != nil {
+		return err
+	}
 	Touch(dir)
 	if _, ok := read(dir); ok {
 		return nil
@@ -245,6 +294,9 @@ func Start(dir, executable string) error {
 
 // Ready waits up to wait for a loading supervisor and returns its state.
 func Ready(ctx context.Context, dir string, wait time.Duration) (State, bool) {
+	if toggle.EnsurePrivateDir(dir) != nil {
+		return State{}, false
+	}
 	deadline := time.Now().Add(wait)
 	for {
 		state, ok := read(dir)
