@@ -100,7 +100,7 @@ class FetchWhisperPreflightTest(unittest.TestCase):
             ["sha256sum", "git:rev-parse", "git:status", f"cmake:-S:Ninja:{nvcc}"],
         )
 
-    def test_cached_run_needs_neither_curl_nor_tar_and_verifies_models(self):
+    def test_cached_run_needs_neither_curl_nor_tar_nor_gzip_and_verifies_models(self):
         self.prime_bootstrap('echo "cmake:$1" >> "$COMMAND_LOG"')
         for relative in (
             "models/whisper-large-v3-turbo-q8_0/ggml-large-v3-turbo-q8_0.bin",

@@ -219,9 +219,10 @@ The current build expects:
 - CUDA compute capability 8.6;
 - the pinned files under `.local/`.
 
-`fetch-whisper.sh` first checks for `git`, `curl`, `tar`, `gzip`, `sha256sum`,
-`nproc` and the pinned GCC/G++ 15, and stops before downloading anything if one
-is missing. It then runs the CMake configuration, which finds CUDA and the
+`fetch-whisper.sh` first checks for `git`, `sha256sum`, `nproc` and the pinned
+GCC/G++ 15, plus `curl` when something still has to be downloaded and `tar`
+and `gzip` when CMake is not extracted yet. It stops before downloading
+anything if one is missing. It then runs the CMake configuration, which finds CUDA and the
 generator, before it downloads the Whisper and VAD models. On a cold cache the
 pinned CMake archive and the whisper.cpp source are still fetched before that
 configuration step.
