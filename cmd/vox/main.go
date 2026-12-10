@@ -321,7 +321,7 @@ func toggleCommand(ctx context.Context, root string, args []string) error {
 	if state == "recording" {
 		fmt.Fprintln(os.Stderr, "Recording… invoke toggle again to stop.")
 		// Load the models while the user speaks.
-		if executable, err := os.Executable(); err == nil && os.Getenv("VOX_WARM") != "0" {
+		if executable, err := os.Executable(); err == nil && warmEnabled() {
 			if err := warmConfig(root).Check(); err != nil {
 				fmt.Fprintln(os.Stderr, "vox: warm servers:", err)
 			} else if err := warm.Start(toggle.DefaultStateDir(), executable); err != nil {
@@ -357,20 +357,10 @@ func cancelCommand(ctx context.Context, args []string) error {
 // replacements, and the local LLM polish when its runtime is installed.
 func newTranscriber(root string) (asr.Transcriber, error) {
 	warn := func(err error) { fmt.Fprintf(os.Stderr, "vox: %v; falling back\n", err) }
-	dir := toggle.DefaultStateDir()
+	whisperServer, llmServer := warmServers(toggle.DefaultStateDir())
 	whisperConfig := asr.DefaultWhisperCPPConfig(root)
 	whisperConfig.Warn = warn
-	whisperConfig.Server = func(ctx context.Context) string {
-		// A short recording can stop before the servers finish loading. Wait
-		// rather than fall back: the CLI cannot fit beside them in 4 GiB VRAM.
-		started := time.Now()
-		url := ""
-		if state, ok := warm.Ready(ctx, dir, 30*time.Second); ok {
-			url = state.WhisperURL()
-		}
-		telemetry.RecordWarm(ctx, url != "", time.Since(started))
-		return url
-	}
+	whisperConfig.Server = whisperServer
 	whisper, err := asr.NewWhisperCPP(whisperConfig)
 	if err != nil {
 		return nil, err
@@ -378,15 +368,7 @@ func newTranscriber(root string) (asr.Transcriber, error) {
 	llm := polish.DefaultLLM(root)
 	if llm != nil {
 		llm.Warn = warn
-		llm.Server = func(ctx context.Context) *http.Client {
-			started := time.Now()
-			var client *http.Client
-			if state, ok := warm.Ready(ctx, dir, 0); ok && state.LLMSocket != "" {
-				client = warm.UnixClient(state.LLMSocket)
-			}
-			telemetry.RecordWarm(ctx, client != nil, time.Since(started))
-			return client
-		}
+		llm.Server = llmServer
 	}
 	config := polish.ConfigDir()
 	// A typo in the user's rules must not block recording; keep the defaults.
@@ -413,6 +395,38 @@ func newWhisper(root string) (asr.Transcriber, error) {
 		return nil, err
 	}
 	return asr.Instrument(whisper, config.ModelInfo()), nil
+}
+
+func warmEnabled() bool { return os.Getenv("VOX_WARM") != "0" }
+
+// warmServers returns the warm whisper-server URL and llama-server client
+// lookups. With VOX_WARM=0 they never use a supervisor, not even one started
+// earlier, and do not touch warm.used to keep it alive.
+func warmServers(dir string) (func(context.Context) string, func(context.Context) *http.Client) {
+	if !warmEnabled() {
+		return func(context.Context) string { return "" }, func(context.Context) *http.Client { return nil }
+	}
+	whisper := func(ctx context.Context) string {
+		// A short recording can stop before the servers finish loading. Wait
+		// rather than fall back: the CLI cannot fit beside them in 4 GiB VRAM.
+		started := time.Now()
+		url := ""
+		if state, ok := warm.Ready(ctx, dir, 30*time.Second); ok {
+			url = state.WhisperURL()
+		}
+		telemetry.RecordWarm(ctx, url != "", time.Since(started))
+		return url
+	}
+	llm := func(ctx context.Context) *http.Client {
+		started := time.Now()
+		var client *http.Client
+		if state, ok := warm.Ready(ctx, dir, 0); ok && state.LLMSocket != "" {
+			client = warm.UnixClient(state.LLMSocket)
+		}
+		telemetry.RecordWarm(ctx, client != nil, time.Since(started))
+		return client
+	}
+	return whisper, llm
 }
 
 // warmCommand is the detached supervisor started by the first recording.

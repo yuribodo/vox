@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -155,6 +157,7 @@ func TestServeGoesOnWithoutLlamaServerThatFails(t *testing.T) {
 			}
 			llamaPID := filepath.Join(t.TempDir(), "llama.pid")
 			t.Setenv("FAKE_LLAMA", mode)
+			signals := recordSignals(t)
 			t.Setenv("FAKE_LLAMA_PID", llamaPID)
 			// serveUntilReadyThenCancel requires a ready state without llm_socket.
 			children := serveUntilReadyThenCancel(t, config, pids)
@@ -167,6 +170,11 @@ func TestServeGoesOnWithoutLlamaServerThatFails(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertStopped(t, config, append(children, pid))
+			// llama-server exited long before the supervisor stopped; only
+			// its reaper may signal its group, right after reaping it.
+			if got := signals(pid); mode == "exit" && !slices.Equal(got, []syscall.Signal{syscall.SIGKILL}) {
+				t.Errorf("signals to the exited llama-server group = %v, want only the reaper's SIGKILL", got)
+			}
 			if log, _ := os.ReadFile(logPath(config.Dir)); !strings.Contains(string(log), "continuing without it") {
 				t.Errorf("warm.log = %q", log)
 			}
@@ -221,6 +229,15 @@ func TestServeNeverSendsTokenToAPortHijacker(t *testing.T) {
 
 func TestServeReportsServerThatExitsWhileLoading(t *testing.T) {
 	config, _ := fakeConfig(t, "exit")
+	// The marker must exist before the lock is free, or a dictation in
+	// between would start a new supervisor at once.
+	lockHeld := make(chan bool, 1)
+	previous := failure
+	failure = func(dir string, err error, backOff bool) {
+		lockHeld <- alive(dir)
+		previous(dir, err, backOff)
+	}
+	defer func() { failure = previous }()
 	result := make(chan error, 1)
 	go func() { result <- Serve(context.Background(), config) }()
 	select {
@@ -233,6 +250,9 @@ func TestServeReportsServerThatExitsWhileLoading(t *testing.T) {
 	}
 	if _, err := os.Lstat(statePath(config.Dir)); err == nil {
 		t.Error("warm.json must be removed on exit")
+	}
+	if !<-lockHeld {
+		t.Error("warm.failed must be written while the supervisor still holds warm.lock")
 	}
 	// Start runs the supervisor without a terminal: the error goes to warm.log.
 	if log, _ := os.ReadFile(logPath(config.Dir)); !strings.Contains(string(log), "exited while loading") {
@@ -259,5 +279,63 @@ func TestServeReportsServerThatExitsWhileLoading(t *testing.T) {
 	}
 	if err := Start(config.Dir, "/nonexistent/vox"); err == nil || strings.Contains(err.Error(), "retried after") {
 		t.Fatalf("Start after backoff must relaunch, got %v", err)
+	}
+}
+
+// recordSignals records every group signal, still sending it, until the test
+// ends, and returns the signals sent to a group so far.
+func recordSignals(t *testing.T) func(pgid int) []syscall.Signal {
+	t.Helper()
+	var mu sync.Mutex
+	sent := map[int][]syscall.Signal{}
+	previous := killGroup
+	killGroup = func(pgid int, signal syscall.Signal) {
+		mu.Lock()
+		sent[pgid] = append(sent[pgid], signal)
+		mu.Unlock()
+		previous(pgid, signal)
+	}
+	t.Cleanup(func() { killGroup = previous })
+	return func(pgid int) []syscall.Signal {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(sent[pgid])
+	}
+}
+
+func TestReaperKillsGroupOnceAndStopLeavesItAlone(t *testing.T) {
+	signals := recordSignals(t)
+	pidFile := filepath.Join(t.TempDir(), "grandchild")
+	// The leader exits at once and leaves a grandchild that ignores SIGTERM.
+	c, err := startChild("server", nil, "sh", "-c", `trap "" TERM; sleep 1000 & echo $! > "$0"; exit 0`, pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-c.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the child was never reaped")
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grandchild, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); !gone(grandchild); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(grandchild, syscall.SIGKILL)
+			t.Fatal("the grandchild outlived its reaped leader")
+		}
+	}
+	pid := c.cmd.Process.Pid
+	if got := signals(pid); !slices.Equal(got, []syscall.Signal{syscall.SIGKILL}) {
+		t.Fatalf("signals after reaping = %v, want one SIGKILL", got)
+	}
+	stopChildren([]*child{c})
+	if got := signals(pid); len(got) != 1 {
+		t.Fatalf("stopChildren signalled the group of a reaped child: %v", got)
 	}
 }

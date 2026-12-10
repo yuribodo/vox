@@ -52,7 +52,10 @@ changes. Results describe this repository at the version and date above.
   `127.0.0.1` behind a random 128-bit path token. The supervisor sends the
   token only after `/proc` shows that every listener on that port is a socket
   of the whisper-server process it started, so another local user who binds
-  the port first while the model loads gets nothing; llama-server listens on
+  the port first while the model loads gets nothing from the health poll.
+  The token is still passed to whisper-server as `--request-path`, so it is
+  readable in `/proc/<pid>/cmdline` by other local users unless `/proc` is
+  mounted with `hidepid=2` (see residual risk 8); llama-server listens on
   `llm.sock` inside the private runtime directory. `warm.json` (`0600`) stores
   only the supervisor PID, port, and token: clients rebuild the loopback URL,
   require a 32-hex-digit token and the fixed socket path, reject symlinked
@@ -63,9 +66,10 @@ changes. Results describe this repository at the version and date above.
   stdout is discarded. A failed supervisor writes a private `warm.failed`
   marker, and clients skip the warm servers for 10 minutes after it. Each
   server runs in its own process group, which the supervisor terminates
-  (SIGKILL after 5 seconds, also sent to the group after its leader exits)
-  when it exits or idles out, and the kernel signals it if the supervisor
-  dies. Transport errors are logged without the token URL, and every
+  (SIGKILL after 5 seconds) when it exits or idles out, and the kernel
+  signals it if the supervisor dies. The moment a server's leader exits, for
+  any reason, the supervisor sends SIGKILL to its group and never signals that
+  group again, so a group ID reused later is never hit. Transport errors are logged without the token URL, and every
   transcript is reduced to a single line before insertion.
 - External downloads use HTTPS-only redirects, immutable revisions or commits,
   and pinned SHA-256 digests. A dirty whisper.cpp source tree is rejected.
@@ -145,11 +149,20 @@ changes. Results describe this repository at the version and date above.
 7. **Captured X11 IDs are best-effort.** Closing a destination window during a
    dictation can cause a safe paste failure; X11 cannot provide the stronger
    destination identity guarantees expected from a modern portal.
-8. **Warm servers are reachable by the current user.** Any process running as
-   the same user can read the token in `warm.json` or connect to `llm.sock`
-   while the servers are loaded, and other local users can see that a loopback
-   port is open even though its inference and model-loading routes require the
-   token. Set `VOX_WARM=0` to load the models only for each dictation.
+8. **Warm whisper-server is reachable by other local users.** Any process
+   running as the same user can read the token in `warm.json` or connect to
+   `llm.sock` while the servers are loaded. The pinned whisper-server accepts
+   its path token only as the `--request-path` argument, so the token is also
+   in its command line: unless `/proc` is mounted with `hidepid=2`, any other
+   local user can read it from `/proc/<pid>/cmdline` (or `ps`) and then call
+   `/<token>/inference` to transcribe audio with your loaded model and
+   `/<token>/load` to replace that model with any file they can make readable
+   to you, both as you; later dictations would then use their model. On a
+   shared multi-user machine, set `VOX_WARM=0` to load the models only for
+   each dictation. llama-server is not affected: its socket lives in the
+   private `0700` runtime directory. The proper fix, left as future work, is
+   a small patch to the pinned whisper-server so it reads the prefix from an
+   owner-only source such as an environment variable.
 9. **The local account is trusted.** Vox does not defend against malware already
    running as the same user, a compromised desktop session, kernel, or driver.
 10. **Transcript history persists dictated text.** History is on by default.

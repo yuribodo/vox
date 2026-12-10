@@ -405,8 +405,12 @@ idle minutes both servers exit and release the GPU memory (about 1.9 GiB).
 Both stay on this machine. whisper-server listens only on `127.0.0.1` behind
 a random path token stored in the private runtime directory, because it has
 permissive CORS and a model-loading route; llama-server uses a Unix socket in
-the same `0700` directory. If a server is unavailable, Vox runs the one-shot
-binaries as before. If llama-server fails to load, whisper-server stays warm
+the same `0700` directory. The token is also on whisper-server's command line,
+so other users of the same machine can read it unless `/proc` is mounted with
+`hidepid=2`, and could then transcribe with or swap your loaded model: on a
+shared multi-user machine, set `VOX_WARM=0` (see residual risk 8 in
+[the security audit](docs/security-audit.md)). If a server is unavailable,
+Vox runs the one-shot binaries as before. If llama-server fails to load, whisper-server stays warm
 and polish runs one-shot. If the warm servers fail, the reason is appended to
 `warm.log` in the runtime directory, and Vox uses the one-shot binaries for
 the next 10 minutes instead of retrying on every dictation (delete
@@ -425,7 +429,7 @@ notice and keeps using the one-shot binaries.
 | `VOX_POLISH` | On when installed | `0` disables the local LLM polish |
 | `VOX_LLM_BIN` | Project-local binary | Override `llama-completion` path |
 | `VOX_LLM_MODEL` | Project-local S1-mini | Override polish model path |
-| `VOX_WARM` | On | `0` loads the models for every dictation instead of keeping them warm |
+| `VOX_WARM` | On | `0` loads the models for every dictation instead of keeping them warm, and ignores warm servers already running |
 | `VOX_WARM_IDLE` | `10` | Minutes without dictation before the warm servers exit |
 | `VOX_TELEMETRY` | off | `otlp` or `console` turns on OpenTelemetry traces; see [Telemetry](docs/telemetry.md) |
 | `VOX_TELEMETRY_CAPTURE_CONTENT` | off | `true` adds transcript text and the destination window to those traces |
