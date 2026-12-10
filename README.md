@@ -426,7 +426,7 @@ notice and keeps using the one-shot binaries.
 | `VOX_POLISH` | On when installed | `0` disables the local LLM polish |
 | `VOX_LLM_BIN` | Project-local binary | Override `llama-completion` path |
 | `VOX_LLM_MODEL` | Project-local S1-mini | Override polish model path |
-| `VOX_WARM` | On | `0` loads the models for every dictation instead of keeping them warm, and ignores warm servers already running |
+| `VOX_WARM` | On | `0` loads the models for every dictation instead of keeping them warm, and ignores warm servers already running (they keep their GPU memory until they idle out; `pkill -f 'vox warm'` stops them now) |
 | `VOX_WARM_IDLE` | `10` | Minutes without dictation before the warm servers exit |
 
 ## Benchmarked configuration
