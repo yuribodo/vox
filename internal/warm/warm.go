@@ -60,6 +60,7 @@ type Config struct {
 	WhisperModel  string
 	VADModel      string
 	Language      string
+	Threads       int    // whisper-server -t; 0 keeps its default
 	LlamaServer   string // optional, with LLMModel
 	LLMModel      string
 	Idle          time.Duration
@@ -167,8 +168,7 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 		}
 		return c, err
 	}
-	whisper, err := start("whisper-server", cfg.WhisperServer, "-m", cfg.WhisperModel, "--vad", "-vm", cfg.VADModel,
-		"-l", cfg.Language, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--request-path", prefix, "--public", public)
+	whisper, err := start("whisper-server", cfg.WhisperServer, whisperArgs(cfg, port, prefix, public)...)
 	if err != nil {
 		return err
 	}
@@ -228,6 +228,16 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 			}
 		}
 	}
+}
+
+// whisperArgs is whisper-server's command line. It takes the same thread
+// count as the one-shot whisper-cli, so VOX_THREADS applies in both modes.
+func whisperArgs(cfg Config, port int, prefix, public string) []string {
+	args := []string{"-m", cfg.WhisperModel, "--vad", "-vm", cfg.VADModel, "-l", cfg.Language}
+	if cfg.Threads > 0 {
+		args = append(args, "-t", strconv.Itoa(cfg.Threads))
+	}
+	return append(args, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--request-path", prefix, "--public", public)
 }
 
 type child struct {
