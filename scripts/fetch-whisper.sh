@@ -43,7 +43,7 @@ preflight() {
     tools+=(curl)
   fi
   if [[ ! -x "$cmake_dir/bin/cmake" ]]; then
-    tools+=(tar)
+    tools+=(tar gzip)
   fi
   for tool in "${tools[@]}"; do
     if ! command -v "$tool" >/dev/null; then

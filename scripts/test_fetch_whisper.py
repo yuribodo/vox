@@ -31,7 +31,7 @@ class FetchWhisperPreflightTest(unittest.TestCase):
         self.script.write_text(source)
         for name in ("dirname", "mkdir"):
             (self.tools / name).symlink_to(shutil.which(name))
-        for name in ("curl", "git", "nproc", "sha256sum", "tar"):
+        for name in ("curl", "git", "gzip", "nproc", "sha256sum", "tar"):
             self.stub(self.tools / name, f'echo {name} >> "$COMMAND_LOG"\nexit 79')
 
     def stub(self, entry, body):
@@ -66,19 +66,21 @@ class FetchWhisperPreflightTest(unittest.TestCase):
         )
 
     def test_missing_tools_or_fixed_compilers_stop_before_download(self):
-        for name in ("git", "sha256sum", "nproc", "curl", "tar", "gcc-15", "g++-15"):
+        for name in ("git", "sha256sum", "nproc", "curl", "tar", "gzip", "gcc-15", "g++-15"):
             with self.subTest(name=name):
                 entry = self.tools / name
                 original = entry.read_bytes()
                 entry.unlink()
-                result = self.run_script()
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn(name, result.stderr)
-                self.assertIn("stopped before downloading anything", result.stderr)
-                self.assertFalse(self.log.exists())
-                self.assertFalse(self.cache.exists())
-                entry.write_bytes(original)
-                entry.chmod(0o755)
+                try:
+                    result = self.run_script()
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(name, result.stderr)
+                    self.assertIn("stopped before downloading anything", result.stderr)
+                    self.assertFalse(self.log.exists())
+                    self.assertFalse(self.cache.exists())
+                finally:
+                    entry.write_bytes(original)
+                    entry.chmod(0o755)
 
     def test_valid_preflight_reaches_first_bootstrap_download(self):
         result = self.run_script()
