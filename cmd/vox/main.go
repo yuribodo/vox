@@ -99,7 +99,7 @@ func writeDoctorReport(w io.Writer, checks []doctorCheck) error {
 	}
 	var failed []string
 	for _, check := range checks {
-		if check.Required && check.Status != "ok" && check.Status != "available" {
+		if check.Required && check.Status != "ok" {
 			failed = append(failed, check.Name)
 		}
 	}
@@ -134,7 +134,11 @@ func doctor(root string) error {
 	} else {
 		output, runErr := exec.Command("nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader").CombinedOutput()
 		if runErr != nil {
-			checks = append(checks, doctorCheck{Name: nvidiaDriverCheckName, Status: "unavailable", Required: true, Detail: "Check the NVIDIA driver installation: " + strings.TrimSpace(string(output))})
+			detail := "Check the NVIDIA driver installation"
+			if text := strings.TrimSpace(string(output)); text != "" {
+				detail += ": " + text
+			}
+			checks = append(checks, doctorCheck{Name: nvidiaDriverCheckName, Status: "unavailable", Required: true, Detail: detail})
 		} else {
 			checks = append(checks, doctorCheck{Name: nvidiaDriverCheckName, Status: "ok", Required: true, Detail: strings.TrimSpace(string(output))})
 		}

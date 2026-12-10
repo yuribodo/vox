@@ -18,7 +18,7 @@ func TestWriteDoctorReport(t *testing.T) {
 		checks    []doctorCheck
 		wantError bool
 	}{
-		{"healthy", []doctorCheck{{Name: "pw-record", Status: "ok", Required: true}, {Name: "CUDA user-space libraries", Status: "available", Required: true}}, false},
+		{"healthy", []doctorCheck{{Name: "pw-record", Status: "ok", Required: true}, {Name: "CUDA user-space libraries", Status: "available", Required: false}}, false},
 		{"optional tmux missing", []doctorCheck{{Name: "tmux", Status: "not installed", Required: false}}, false},
 		{"required tool missing", []doctorCheck{{Name: "pw-record", Status: "not installed", Required: true}}, true},
 		{"runtime unavailable", []doctorCheck{{Name: "whisper runtime/model", Status: "unavailable", Required: true}}, true},

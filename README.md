@@ -114,8 +114,8 @@ disk use and an 834 MiB model download. The first run can take several minutes,
 depending on the connection and CPU.
 
 `make doctor` prints a JSON report and exits nonzero when a required check
-fails. PipeWire tools, the NVIDIA driver, and Whisper runtime/model files
-must be present. Missing tmux is non-blocking for desktop dictation, but
+fails. The PipeWire and WirePlumber tools, the NVIDIA driver, and the Whisper
+runtime/model files must be present. Missing tmux is non-blocking for desktop dictation, but
 terminal-specific insertion commands still require it. The CUDA loader-cache
 check is advisory because libraries can also be found through other runtime
 search paths. A passing report does not validate audio capture, GPU inference,

@@ -13,10 +13,10 @@ make doctor
 ```
 
 `vox doctor` prints the complete JSON check array to stdout, then exits nonzero
-if a required check fails. Existing `name`, `status`, and optional `detail`
-fields are preserved; each entry now also has a `required` boolean. Missing
-`tmux` is non-blocking for desktop dictation, but terminal-target insertion
-still needs it. Scripts using `set -e` or `&&` now stop on required failures.
+if a required check fails. Each entry has `name`, `status`, an optional
+`detail`, and a `required` boolean. Missing `tmux` is non-blocking for desktop
+dictation, but terminal-target insertion still needs it. Scripts using
+`set -e` or `&&` stop on required failures.
 Read each failing entry's `detail` for the next step. The CUDA loader-cache
 check is advisory: libraries can be found through other runtime search paths.
 A failed `ldconfig` invocation reports `unknown (ldconfig unavailable)` rather
