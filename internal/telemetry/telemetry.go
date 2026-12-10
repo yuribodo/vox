@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -218,7 +217,7 @@ func redactURL(raw string) string {
 // Setup installs the global tracer provider and propagators when telemetry is
 // enabled. The returned function flushes and stops the SDK within
 // FlushTimeout; it is safe to call when telemetry is disabled.
-func Setup(ctx context.Context, config Config, version string, diagnostics io.Writer) (func() error, error) {
+func Setup(ctx context.Context, config Config, version string, getenv func(string) string, diagnostics io.Writer) (func() error, error) {
 	if !config.Enabled() {
 		return func() error { return nil }, nil
 	}
@@ -250,7 +249,7 @@ func Setup(ctx context.Context, config Config, version string, diagnostics io.Wr
 		sdktrace.WithBatcher(exporter),
 		sdktrace.WithResource(res),
 	}
-	if strings.TrimSpace(os.Getenv("OTEL_TRACES_SAMPLER")) == "" {
+	if strings.TrimSpace(getenv("OTEL_TRACES_SAMPLER")) == "" {
 		// The SDK default follows the parent's sampling decision. Vox runs
 		// only on an explicit opt-in, and an inherited TRACEPARENT usually
 		// comes from an unrelated ancestor process, so its unsampled flag
@@ -274,7 +273,7 @@ func Setup(ctx context.Context, config Config, version string, diagnostics io.Wr
 		err := provider.Shutdown(flushCtx)
 		if errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("export to %s did not finish within %s; unsent spans were dropped: %w",
-				config.destination(os.Getenv), flushTimeout, err)
+				config.destination(getenv), flushTimeout, err)
 		}
 		return err
 	}, nil

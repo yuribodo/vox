@@ -2,6 +2,8 @@ package polish
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -28,6 +30,10 @@ func llmServer(t *testing.T, content string) *http.Client {
 		t.Fatal(err)
 	}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if content == "" {
+			http.Error(w, "loading model", http.StatusServiceUnavailable)
+			return
+		}
 		_, _ = io.WriteString(w, `{"content":"`+content+`"}`)
 	})}
 	go func() { _ = server.Serve(listener) }()
@@ -111,5 +117,36 @@ func TestPolishSpanRecordsGuardRejectionWithoutContent(t *testing.T) {
 	}
 	if len(span.Events) != 0 {
 		t.Errorf("error message recorded without content capture: %v", span.Events)
+	}
+}
+
+func TestPolishSpanMarksWarmFallback(t *testing.T) {
+	_, values, text := polishSpan(t, "", false)
+	if text != "run the tests then push it" {
+		t.Fatalf("failed polish should keep the Whisper text, got %q", text)
+	}
+	if values[telemetry.AttrWarmUsed].AsBool() || !values[telemetry.AttrWarmFallback].AsBool() {
+		t.Errorf("a failed llama-server must not read as used: %v", values)
+	}
+	if values[telemetry.AttrErrorType].AsString() != "llm_failed" {
+		t.Errorf("error.type = %q", values[telemetry.AttrErrorType].AsString())
+	}
+}
+
+func TestPolishErrorTypeUsesSentinels(t *testing.T) {
+	for want, err := range map[string]error{
+		"guard_invented_words": fmt.Errorf("polish: rejected, %w", rejection{errInventedWords, "model invented 5 of 9 words"}),
+		"guard_dropped_words":  fmt.Errorf("polish: rejected, %w", rejection{errDroppedWords, "model dropped 4 of 6 words"}),
+		"empty_output":         fmt.Errorf("polish: %w", errEmptyOutput),
+		"timeout":              fmt.Errorf("polish: llama.cpp stopped: %w", context.DeadlineExceeded),
+		// A word in the message must not decide the type.
+		"llm_failed": errors.New("polish: llama.cpp failed: model dropped from cache, invented path"),
+	} {
+		if got := polishErrorType(err); got != want {
+			t.Errorf("polishErrorType(%q) = %q, want %q", err, got, want)
+		}
+	}
+	if got := fmt.Errorf("polish: rejected, %w", rejection{errDroppedWords, "model dropped 4 of 6 words"}).Error(); got != "polish: rejected, model dropped 4 of 6 words" {
+		t.Errorf("message = %q", got)
 	}
 }

@@ -2,6 +2,7 @@ package polish
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"time"
@@ -59,15 +60,14 @@ func (t Transcriber) tracedPolish(ctx context.Context, text string) (string, err
 // guard's rejections are the ones worth counting: they say the model invented
 // or dropped words.
 func polishErrorType(err error) string {
-	message := err.Error()
 	switch {
-	case strings.Contains(message, "invented"):
+	case errors.Is(err, errInventedWords):
 		return "guard_invented_words"
-	case strings.Contains(message, "dropped"):
+	case errors.Is(err, errDroppedWords):
 		return "guard_dropped_words"
-	case strings.Contains(message, "returned nothing"):
+	case errors.Is(err, errEmptyOutput):
 		return "empty_output"
-	case strings.Contains(message, "deadline exceeded"):
+	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	default:
 		return "llm_failed"

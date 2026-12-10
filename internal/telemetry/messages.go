@@ -35,6 +35,15 @@ func RecordWarm(ctx context.Context, used bool, wait time.Duration) {
 	)
 }
 
+// RecordWarmFallback corrects vox.warm.used after a warm server was ready but
+// failed, so the work ran in a one-shot process instead.
+func RecordWarmFallback(ctx context.Context) {
+	trace.SpanFromContext(ctx).SetAttributes(
+		attribute.Bool(AttrWarmUsed, false),
+		attribute.Bool(AttrWarmFallback, true),
+	)
+}
+
 // Milliseconds converts a duration to fractional milliseconds.
 func Milliseconds(duration time.Duration) float64 {
 	return float64(duration.Microseconds()) / 1000

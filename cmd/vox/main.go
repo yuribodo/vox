@@ -67,11 +67,15 @@ func main() {
 // setupTelemetry enables OpenTelemetry tracing when the user opted in. It
 // never stops a command: a bad configuration is reported and tracing stays off.
 func setupTelemetry(ctx context.Context, args []string) (context.Context, func() error) {
+	if len(args) > 0 && args[0] == "warm" {
+		// The warm supervisor records no spans; it only keeps servers loaded.
+		return ctx, func() error { return nil }
+	}
 	config, err := telemetry.ConfigFromEnv(os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "vox: telemetry:", err)
 	}
-	shutdown, err := telemetry.Setup(ctx, config, version, os.Stderr)
+	shutdown, err := telemetry.Setup(ctx, config, version, os.Getenv, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "vox: telemetry:", err)
 	}

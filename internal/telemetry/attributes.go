@@ -41,8 +41,9 @@ const (
 	AttrTranscriptWords   = "vox.transcript.words"
 
 	// Warm servers (whisper-server, llama-server) kept loaded between dictations.
-	AttrWarmUsed   = "vox.warm.used"
-	AttrWarmWaitMS = "vox.warm.wait_ms"
+	AttrWarmUsed     = "vox.warm.used"
+	AttrWarmWaitMS   = "vox.warm.wait_ms"
+	AttrWarmFallback = "vox.warm.fallback"
 
 	// The local LLM polish pass.
 	AttrPolishLatencyMS   = "vox.polish.latency_ms"

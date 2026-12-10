@@ -92,17 +92,18 @@ Always recorded, never personal:
 | Attribute | Span | Meaning |
 | --- | --- | --- |
 | `vox.dictation.outcome` | `vox.dictation` | `written`, `inserted` or `cancelled` |
-| `error.type` | any | Low-cardinality failure: `recording_stop_failed`, `recording_unusable`, `transcription_failed`, `transcription_empty`, `write_failed`, `insert_failed`, `cancel_failed`, `asr_failed`; on the polish span `guard_invented_words`, `guard_dropped_words`, `empty_output`, `timeout` or `llm_failed`, after which Vox keeps the Whisper text |
+| `error.type` | any | Low-cardinality failure: `recording_start_failed`, `recording_stop_failed`, `recording_unusable`, `transcription_failed`, `transcription_empty`, `write_failed`, `insert_failed`, `cancel_failed`, `asr_failed`, `dictation_failed` (any other failure); on the polish span `guard_invented_words`, `guard_dropped_words`, `empty_output`, `timeout` or `llm_failed`, after which Vox keeps the Whisper text |
 | `vox.destination.kind` | `vox.dictation` | `file` or `tmux` |
 | `vox.audio.duration_ms` | `vox.recording`, inference | Audio length |
 | `gen_ai.operation.name` | inference | `generate_content` for Whisper, `chat` for the polish |
 | `gen_ai.provider.name` | inference | `whisper.cpp` or `llama.cpp` |
-| `gen_ai.request.model` | inference | For example `large-v3-turbo-q8_0`, or `s1-mini-vox-q4_k_m` for the fine-tune and `s1-mini-q4_k_m` for the base model |
+| `gen_ai.request.model` | inference | The model file name without its extension, for example `large-v3-turbo-q8_0`, or `s1-mini-vox-q4_k_m` for the fine-tune and `s1-mini-q4_k_m` for the base model. If you rename a model file, the new name is what gets recorded |
 | `gen_ai.output.type` | inference | `text` |
 | `vox.asr.language`, `vox.asr.vad`, `vox.asr.context_prompt`, `vox.asr.vocabulary` | Whisper | Decoder language, VAD on, any initial prompt used, user vocabulary used |
 | `vox.asr.latency_ms`, `vox.asr.model_load_ms`, `vox.asr.inference_ms`, `vox.asr.real_time_factor` | inference | whisper.cpp timings |
 | `vox.transcript.characters`, `vox.transcript.words` | Whisper | Raw transcript size, not its content |
-| `vox.warm.used`, `vox.warm.wait_ms` | Whisper, polish | Whether a warm whisper-server or llama-server answered, and how long Vox waited for it to finish loading |
+| `vox.warm.used`, `vox.warm.wait_ms` | Whisper, polish | Whether a warm whisper-server or llama-server did the work, and how long Vox waited for it to finish loading |
+| `vox.warm.fallback` | Whisper, polish | `true` when the warm server was ready but failed, so a one-shot process did the work; `vox.warm.used` is then `false` |
 | `vox.polish.latency_ms`, `vox.polish.input_words`, `vox.polish.output_words` | polish | Polish time and text size before and after |
 | `vox.polish.accepted` | polish | `false` when the guard or the model failed and the Whisper text was kept |
 | `vox.benchmark.samples` | `vox.benchmark` | Number of samples in the manifest |

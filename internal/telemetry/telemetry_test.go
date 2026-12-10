@@ -162,7 +162,7 @@ func TestContentCaptureDefaultsOff(t *testing.T) {
 
 func TestSetupDisabledInstallsNothing(t *testing.T) {
 	before := otel.GetTracerProvider()
-	shutdown, err := Setup(context.Background(), Config{}, "test", io.Discard)
+	shutdown, err := Setup(context.Background(), Config{}, "test", os.Getenv, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestSetupExportsOTLPAndContinuesEnvironmentTrace(t *testing.T) {
 	})
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment.name=test")
 
-	shutdown, err := Setup(context.Background(), Config{Exporter: ExporterOTLP, Endpoint: server.URL + "/v1/traces"}, "9.9.9", io.Discard)
+	shutdown, err := Setup(context.Background(), Config{Exporter: ExporterOTLP, Endpoint: server.URL + "/v1/traces"}, "9.9.9", os.Getenv, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestSamplerRecordsUnderUnsampledParent(t *testing.T) {
 				t.Setenv("OTEL_TRACES_SAMPLER", tc.sampler)
 			}
 			output := &lockedBuffer{}
-			shutdown, err := Setup(context.Background(), Config{Exporter: ExporterConsole}, "test", output)
+			shutdown, err := Setup(context.Background(), Config{Exporter: ExporterConsole}, "test", os.Getenv, output)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -343,7 +343,7 @@ func TestSetupReportsPartialResource(t *testing.T) {
 	restoreGlobals(t)
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment.name=test,missing-value")
 	output := &lockedBuffer{}
-	shutdown, err := Setup(context.Background(), Config{Exporter: ExporterConsole}, "test", output)
+	shutdown, err := Setup(context.Background(), Config{Exporter: ExporterConsole}, "test", os.Getenv, output)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestShutdownIsBoundedByUnresponsiveCollector(t *testing.T) {
 	flushTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { flushTimeout = previous })
 
-	shutdown, err := Setup(context.Background(), Config{Exporter: ExporterOTLP, Endpoint: server.URL + "/v1/traces?token=secret"}, "test", io.Discard)
+	shutdown, err := Setup(context.Background(), Config{Exporter: ExporterOTLP, Endpoint: server.URL + "/v1/traces?token=secret"}, "test", os.Getenv, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,4 +397,24 @@ func hexString(data []byte) string {
 		out = append(out, digits[b>>4], digits[b&0x0f])
 	}
 	return string(out)
+}
+
+func TestSetupReadsSamplerFromInjectedEnvironment(t *testing.T) {
+	restoreGlobals(t)
+	unsetenv(t, "OTEL_TRACES_SAMPLER")
+	unsetenv(t, "OTEL_RESOURCE_ATTRIBUTES")
+	carrier := env(map[string]string{"TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00"})
+	// The injected environment names a sampler, so Vox must leave the SDK's
+	// parent-based default in place: an unsampled parent then records nothing.
+	getenv := env(map[string]string{"OTEL_TRACES_SAMPLER": "parentbased_always_on"})
+	shutdown, err := Setup(context.Background(), Config{Exporter: ExporterConsole}, "test", getenv, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shutdown()
+	_, span := Tracer().Start(ContextFromEnvironment(context.Background(), carrier), "vox.test")
+	defer span.End()
+	if span.IsRecording() {
+		t.Fatal("Vox overrode a sampler set in the injected environment")
+	}
 }
