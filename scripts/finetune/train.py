@@ -7,7 +7,6 @@ general behaviour). Writes a merged Hugging Face model to OUT_DIR.
 """
 
 import json
-import random
 import sys
 from pathlib import Path
 
@@ -27,12 +26,18 @@ def prompt(text):
             "<|im_start|>assistant\n<think>\n\n</think>\n\n")
 
 
+def shuffled(items, seed):
+    """Return items in a reproducible order (training-data order, not security)."""
+    order = torch.randperm(len(items), generator=torch.Generator().manual_seed(seed))
+    return [items[i] for i in order.tolist()]
+
+
 def main():
     base, data, out = map(Path, sys.argv[1:4])
     rows = [json.loads(line) for line in open(data / "train.jsonl")]
     general = [json.loads(line) for line in open(data / "general.jsonl")]
     rows += general * 8  # weight the base-behaviour anchors up
-    random.Random(1).shuffle(rows)  # NOSONAR: reproducible data order, not security
+    rows = shuffled(rows, 1)
 
     tokenizer = AutoTokenizer.from_pretrained(base)
     model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.bfloat16).cuda()
@@ -56,7 +61,7 @@ def main():
     model.train()
     step = 0
     for epoch in range(epochs):
-        random.Random(epoch).shuffle(examples)  # NOSONAR: reproducible data order, not security
+        examples = shuffled(examples, epoch)
         for start in range(0, len(examples) - batch + 1, batch):
             # Micro-batches of 4: the 152k-token vocabulary makes the logits of a
             # full batch too large for a 4 GiB GPU.
