@@ -136,13 +136,18 @@ it, wait until Vox is no longer recording or processing, then:
 1. Verify the existing Vox entries as described in
    [Remove the desktop shortcuts](#remove-the-desktop-shortcuts).
 2. Run `make remove-desktop-shortcut` from the old checkout, then move the folder.
-3. From the new checkout, run `make desktop-shortcut`. It rebuilds Vox and
-   installs the shortcuts with the new path.
+3. From the new checkout, run `rm -rf .local/runtime` and then
+   `make fetch-whisper`. The compiled Whisper runtime links its libraries by
+   absolute path, so it must be rebuilt after a move; the downloaded models and
+   sources are reused.
+4. Run `make desktop-shortcut`. It rebuilds Vox and installs the shortcuts with
+   the new path. Then make a test dictation.
 
 If you already moved the checkout, reinstalling alone can fail because the
 old entries still point to the previous path. Once you have verified that
 those entries belong to the old checkout, run the removal command from the
-new checkout, then run `make desktop-shortcut` there.
+new checkout, rebuild the Whisper runtime as in step 3, then run
+`make desktop-shortcut` there.
 
 ### 4. Make the first dictation
 
@@ -188,6 +193,10 @@ four IDs without checking their commands. Once verified, run:
 ```bash
 make remove-desktop-shortcut
 ```
+
+The installer and remover are idempotent. They manage only the four Vox custom
+keybindings, and the installer refuses to replace another custom shortcut
+using the same keys.
 
 ## What happens during a dictation
 
