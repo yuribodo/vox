@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Score a GGUF model on the held-out synthetic pairs.
 
-Usage: evaluate.py LLAMA_COMPLETION MODEL.gguf eval.jsonl
+Usage: evaluate.py [vox|base]   (default vox; paths are fixed, see paths.py)
 Prints exact-match rate and word error rate (case-sensitive, so casing of
 identifiers counts).
 """
@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 
+from paths import DATA, LLAMA_COMPLETION as binary, MODELS
 from train import prompt
 
 
@@ -23,7 +24,11 @@ def word_errors(expected, actual):
     return row[-1], len(a)
 
 
-binary, model, path = sys.argv[1:4]
+choice = sys.argv[1] if len(sys.argv) > 1 else "vox"
+if choice not in MODELS:
+    sys.exit(f"usage: evaluate.py [{'|'.join(MODELS)}]")
+model = MODELS["base"] if choice == "base" else MODELS["vox"]
+path = DATA / "eval.jsonl"
 exact = edits = words = 0
 rows = [json.loads(line) for line in open(path)]
 for row in rows:

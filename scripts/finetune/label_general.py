@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
 """Label general.txt with the base S1-mini so fine-tuning keeps its behaviour.
 
-Usage: label_general.py LLAMA_COMPLETION BASE_GGUF DATA_DIR
+Usage: label_general.py   (paths are fixed; see paths.py)
 """
 
 import json
 import subprocess
-import sys
-from pathlib import Path
 
+from paths import DATA as data, LLAMA_COMPLETION as binary, MODELS
 from train import prompt
 
-binary, model, data = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+model = MODELS["base"]
 with open(data / "general.jsonl", "w") as out:
     for line in (data / "general.txt").read_text().splitlines():
         result = subprocess.run(

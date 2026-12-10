@@ -168,7 +168,9 @@ changes. Results describe this repository at the version and date above.
     Python packages (`torch`, `transformers`, `peft`, `accelerate`,
     `sentencepiece`, `gguf`) are installed from PyPI by `uv` at their latest
     versions, without version or hash pins, so they carry the trust and
-    supply-chain risk of PyPI at the time you run it.
+    supply-chain risk of PyPI at the time you run it. Only prebuilt wheels are
+    accepted, so no package build or setup script runs during the install, and
+    the fine-tune helpers take no paths from the command line.
 
 ## Publication controls
 

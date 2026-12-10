@@ -32,7 +32,7 @@ def main():
     rows = [json.loads(line) for line in open(data / "train.jsonl")]
     general = [json.loads(line) for line in open(data / "general.jsonl")]
     rows += general * 8  # weight the base-behaviour anchors up
-    random.Random(1).shuffle(rows)
+    random.Random(1).shuffle(rows)  # NOSONAR: reproducible data order, not security
 
     tokenizer = AutoTokenizer.from_pretrained(base)
     model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.bfloat16).cuda()
@@ -56,7 +56,7 @@ def main():
     model.train()
     step = 0
     for epoch in range(epochs):
-        random.Random(epoch).shuffle(examples)
+        random.Random(epoch).shuffle(examples)  # NOSONAR: reproducible data order, not security
         for start in range(0, len(examples) - batch + 1, batch):
             # Micro-batches of 4: the 152k-token vocabulary makes the logits of a
             # full batch too large for a 4 GiB GPU.
