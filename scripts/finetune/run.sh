@@ -21,7 +21,7 @@ cd "$project_root"
 
 if [[ ! -x "$work/venv/bin/python" ]]; then
   uv venv --python 3.12 "$work/venv"
-  VIRTUAL_ENV="$work/venv" uv pip install torch transformers peft accelerate sentencepiece gguf
+  VIRTUAL_ENV="$work/venv" uv pip install --only-binary :all: torch transformers peft accelerate sentencepiece gguf
 fi
 
 fetch() {
@@ -48,7 +48,7 @@ if [[ ! -x "$runtime/llama-quantize" ]]; then
 fi
 
 python3 "$scripts/make_data.py" "$work/data"
-(cd "$scripts" && "$work/venv/bin/python" label_general.py "$runtime/llama-completion" "$base_gguf" "$work/data" >/dev/null)
+(cd "$scripts" && "$work/venv/bin/python" label_general.py >/dev/null)
 (cd "$scripts" && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   "$work/venv/bin/python" train.py "$work/s1-mini" "$work/data" "$work/s1-mini-vox")
 "$scripts/export.sh" "$work/s1-mini-vox" "$output"

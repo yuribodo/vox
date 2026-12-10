@@ -52,7 +52,8 @@ step is not part of normal setup and is not fully pinned:
 - Python 3.12 packages `torch`, `transformers`, `peft`, `accelerate`,
   `sentencepiece`, and `gguf`, installed from PyPI by `uv` into
   `.local/finetune/venv` at whatever versions are current, without version or
-  hash pins.
+  hash pins. Only prebuilt wheels are accepted (`--only-binary :all:`), so no
+  package build or setup script runs during the install.
 
 The Whisper model, its GGML conversion repository, whisper.cpp, and Silero VAD
 are MIT licensed. CMake is BSD-3-Clause. Vox downloads them only into an ignored
