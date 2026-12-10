@@ -67,7 +67,7 @@ benchmark the project.
 | OS/session | Linux, Cinnamon desktop, X11 |
 | Audio | PipeWire with `pw-record`/`pw-dump`; WirePlumber with `wpctl` |
 | Desktop integration | Python 3, PyGObject, GTK 3, `xdotool`, `xprop`, `jq`, `flock`, `setsid` |
-| Build | Go 1.26, Git, curl, tar, SHA-256 tools, Make |
+| Build | Go 1.26, Git, curl, tar, gzip, SHA-256 tools, Make |
 | Inference | NVIDIA driver, CUDA toolkit, GCC/G++ 15 |
 | GPU target | CUDA compute capability 8.6 |
 | Optional terminal path | tmux |
@@ -77,7 +77,7 @@ the matching packages there with:
 
 ```bash
 sudo pacman -S --needed \
-  go git curl tar make coreutils util-linux \
+  go git curl tar gzip make coreutils util-linux \
   pipewire-audio wireplumber tmux xdotool xorg-xprop jq python-gobject gtk3 \
   cuda gcc15
 ```
