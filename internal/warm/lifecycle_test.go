@@ -144,9 +144,12 @@ exec sleep 1000
 `
 
 func TestServeGoesOnWithoutLlamaServerThatFails(t *testing.T) {
-	previous := loadTimeout
-	loadTimeout = 4 * time.Second
-	defer func() { loadTimeout = previous }()
+	// loadTimeout stays far beyond serveUntilReadyThenCancel's 20-second
+	// deadline: a hung llama-server must cost only llamaGrace once
+	// whisper-server answers, or clients give up first and run the CLI.
+	previous, previousGrace := loadTimeout, llamaGrace
+	loadTimeout, llamaGrace = time.Minute, time.Second
+	defer func() { loadTimeout, llamaGrace = previous, previousGrace }()
 	for _, mode := range []string{"exit", "hang"} {
 		t.Run(mode, func(t *testing.T) {
 			config, pids := fakeConfig(t, "serve")
