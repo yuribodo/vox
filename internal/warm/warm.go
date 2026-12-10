@@ -60,6 +60,7 @@ type Config struct {
 	WhisperModel  string
 	VADModel      string
 	Language      string
+	Threads       int    // whisper-server -t; 0 keeps its default
 	LlamaServer   string // optional, with LLMModel
 	LLMModel      string
 	Idle          time.Duration
@@ -167,8 +168,7 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 		}
 		return c, err
 	}
-	whisper, err := start("whisper-server", cfg.WhisperServer, "-m", cfg.WhisperModel, "--vad", "-vm", cfg.VADModel,
-		"-l", cfg.Language, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--request-path", prefix, "--public", public)
+	whisper, err := start("whisper-server", cfg.WhisperServer, whisperArgs(cfg, port, prefix, public)...)
 	if err != nil {
 		return err
 	}
@@ -228,6 +228,16 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 			}
 		}
 	}
+}
+
+// whisperArgs is whisper-server's command line. It takes the same thread
+// count as the one-shot whisper-cli, so VOX_THREADS applies in both modes.
+func whisperArgs(cfg Config, port int, prefix, public string) []string {
+	args := []string{"-m", cfg.WhisperModel, "--vad", "-vm", cfg.VADModel, "-l", cfg.Language}
+	if cfg.Threads > 0 {
+		args = append(args, "-t", strconv.Itoa(cfg.Threads))
+	}
+	return append(args, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--request-path", prefix, "--public", public)
 }
 
 type child struct {
@@ -312,9 +322,16 @@ func signalGroup(c *child, signal syscall.Signal) {
 // loadTimeout bounds model loading; tests shorten it.
 var loadTimeout = 90 * time.Second
 
+// llamaGrace is how long llama-server may still load once whisper-server
+// answers. Clients wait about 30 seconds for the supervisor and then run the
+// one-shot CLI beside both servers, so a hung llama-server must not hold Ready
+// back until loadTimeout. Tests shorten it.
+var llamaGrace = 10 * time.Second
+
 // waitHealthy waits until whisper-server answers and llama-server, if any,
-// answers or fails to load. It reports whether llama-server is ready: a warm
-// whisper-server alone is still worth keeping.
+// answers or fails to load within llamaGrace of whisper-server. It reports
+// whether llama-server is ready: a warm whisper-server alone is still worth
+// keeping.
 func waitHealthy(ctx context.Context, state State, whisper, llama *child) (bool, error) {
 	loading, cancel := context.WithTimeout(ctx, loadTimeout)
 	defer cancel()
@@ -323,6 +340,7 @@ func waitHealthy(ctx context.Context, state State, whisper, llama *child) (bool,
 		llamaDone = llama.done
 	}
 	owned, whisperReady, llmReady := false, false, false
+	var whisperAt time.Time
 	for {
 		if !owned {
 			// The token goes only to a port whisper-server itself listens on.
@@ -336,10 +354,15 @@ func waitHealthy(ctx context.Context, state State, whisper, llama *child) (bool,
 				return false, fmt.Errorf("whisper-server port: %w", err)
 			}
 		}
-		whisperReady = whisperReady || (owned && healthy(loading, http.DefaultClient, state.WhisperURL()+"/health"))
+		if !whisperReady && owned && healthy(loading, http.DefaultClient, state.WhisperURL()+"/health") {
+			whisperReady, whisperAt = true, time.Now()
+		}
 		llmReady = llmReady || (llamaDone != nil && healthy(loading, UnixClient(state.LLMSocket), "http://unix/health"))
 		if whisperReady && (llmReady || llamaDone == nil) {
 			return llmReady, nil
+		}
+		if whisperReady && time.Since(whisperAt) >= llamaGrace {
+			return false, nil // llama-server is too slow; go on without it
 		}
 		select {
 		case <-loading.Done():

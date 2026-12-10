@@ -446,6 +446,7 @@ func warmConfig(root string) warm.Config {
 		WhisperModel:  whisper.Model,
 		VADModel:      whisper.VADModel,
 		Language:      whisper.Language,
+		Threads:       whisper.Threads,
 		Idle:          10 * time.Minute,
 	}
 	if minutes, err := strconv.Atoi(os.Getenv("VOX_WARM_IDLE")); err == nil && minutes > 0 {

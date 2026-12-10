@@ -68,8 +68,11 @@ changes. Results describe this repository at the version and date above.
   server runs in its own process group, which the supervisor terminates
   (SIGKILL after 5 seconds) when it exits or idles out, and the kernel
   signals it if the supervisor dies. The moment a server's leader exits, for
-  any reason, the supervisor sends SIGKILL to its group and never signals that
-  group again, so a group ID reused later is never hit. Transport errors are logged without the token URL, and every
+  any reason, its reaper sends SIGKILL to its group right after reaping it, and
+  nothing signals that group once the reaper has finished. A stop that checks
+  the server just before then can still send one more signal within
+  microseconds of the reap; since the kernel hands out PIDs cyclically, the
+  group ID being reused inside that window is very unlikely, not impossible. Transport errors are logged without the token URL, and every
   transcript is reduced to a single line before insertion.
 - External downloads use HTTPS-only redirects, immutable revisions or commits,
   and pinned SHA-256 digests. A dirty whisper.cpp source tree is rejected.

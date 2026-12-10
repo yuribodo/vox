@@ -98,3 +98,10 @@ func TestWarmServersHonourVOXWARM0(t *testing.T) {
 		t.Fatal("using the supervisor must record use")
 	}
 }
+
+func TestWarmConfigUsesVOXTHREADS(t *testing.T) {
+	t.Setenv("VOX_THREADS", "3")
+	if got := warmConfig(t.TempDir()).Threads; got != 3 {
+		t.Fatalf("warm whisper-server threads = %d, want VOX_THREADS=3", got)
+	}
+}

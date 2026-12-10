@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -178,5 +179,18 @@ func TestServeRequiresWhisperServer(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(config.Dir, "warm.lock")); err == nil {
 		t.Error("Serve must not start a supervisor without whisper-server")
+	}
+}
+
+func TestWhisperArgsPassThreads(t *testing.T) {
+	cfg := Config{WhisperModel: "m.bin", VADModel: "vad.bin", Language: "en", Threads: 6}
+	got := strings.Join(whisperArgs(cfg, 4242, "/tok", "/pub"), " ")
+	want := "-m m.bin --vad -vm vad.bin -l en -t 6 --host 127.0.0.1 --port 4242 --request-path /tok --public /pub"
+	if got != want {
+		t.Fatalf("argv = %q, want %q", got, want)
+	}
+	cfg.Threads = 0
+	if got := whisperArgs(cfg, 4242, "/tok", "/pub"); slices.Contains(got, "-t") {
+		t.Fatalf("argv with no thread count = %q", got)
 	}
 }
