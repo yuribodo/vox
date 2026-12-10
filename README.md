@@ -113,13 +113,11 @@ build artifacts, then compiles whisper.cpp locally. Expect roughly 1.3 GiB of
 disk use and an 834 MiB model download. The first run can take several minutes,
 depending on the connection and CPU.
 
-Read the JSON printed by `make doctor`: PipeWire tools, the NVIDIA driver,
-and the Whisper runtime/model should report `ok`; CUDA user-space libraries
-should report `available`. The command can exit successfully even when a check
-reports a missing dependency. tmux is required only for terminal-specific
-insertion commands. Also verify the desktop dependencies in [Requirements](#requirements),
-which doctor does not check. Resolve required failures before installing the
-shortcuts; see the [troubleshooting guide](docs/troubleshooting.md).
+`make doctor` should report `ok` for PipeWire, the NVIDIA driver, the Whisper
+runtime/model, and CUDA user-space libraries. tmux is required only for the
+terminal-specific insertion commands. Do not install the shortcut until these
+checks pass; use the [troubleshooting guide](docs/troubleshooting.md) if one is
+reported as unavailable.
 
 ### 3. Install the desktop shortcuts
 
