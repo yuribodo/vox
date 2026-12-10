@@ -137,9 +137,9 @@ it, wait until Vox is no longer recording or processing, then:
    [Remove the desktop shortcuts](#remove-the-desktop-shortcuts).
 2. Run `make remove-desktop-shortcut` from the old checkout, then move the folder.
 3. From the new checkout, run `rm -rf .local/runtime` and then
-   `make fetch-whisper`. The compiled Whisper runtime links its libraries by
-   absolute path, so it must be rebuilt after a move; the downloaded models and
-   sources are reused.
+   `make fetch-whisper`, plus any other `make fetch-*` step you had run. The
+   compiled runtimes link their libraries by absolute path, so they must be
+   rebuilt after a move; the downloaded models and sources are reused.
 4. Run `make desktop-shortcut`. It rebuilds Vox and installs the shortcuts with
    the new path. Then make a test dictation.
 
