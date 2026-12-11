@@ -12,6 +12,20 @@ make build
 make doctor
 ```
 
+`vox doctor` prints the complete JSON check array to stdout, then exits nonzero
+if a required check fails. Each entry has `name`, `status`, an optional
+`detail`, and a `required` boolean. Missing `tmux` is non-blocking for desktop
+dictation, but terminal-target insertion still needs it. Scripts using
+`set -e` or `&&` stop on required failures.
+Read each failing entry's `detail` for the next step. The CUDA loader-cache
+check is advisory: libraries can be found through other runtime search paths.
+A failed `ldconfig` invocation reports `unknown (ldconfig unavailable)` rather
+than claiming a library is missing.
+
+A passing report only covers the checks listed in it. It does not certify
+Cinnamon/X11, GTK, shortcut installation, microphone capture, or GPU inference;
+follow the README desktop requirements and first-dictation test as well.
+
 Inspect desktop state and logs:
 
 ```bash
@@ -219,6 +233,14 @@ The current build expects:
 - `/usr/bin/gcc-15` and `/usr/bin/g++-15`;
 - CUDA compute capability 8.6;
 - the pinned files under `.local/`.
+
+`fetch-whisper.sh` first checks for `git`, `sha256sum`, `nproc` and the pinned
+GCC/G++ 15, plus `curl` when something still has to be downloaded and `tar`
+and `gzip` when CMake is not extracted yet. It stops before downloading
+anything if one is missing. It then runs the CMake configuration, which finds CUDA and the
+generator, before it downloads the Whisper and VAD models. On a cold cache the
+pinned CMake archive and the whisper.cpp source are still fetched before that
+configuration step.
 
 `fetch-whisper.sh` verifies every downloaded archive/model by SHA-256 and
 checks the exact whisper.cpp Git commit. See [dependencies.md](dependencies.md)

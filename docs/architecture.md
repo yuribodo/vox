@@ -6,7 +6,7 @@ desktop integration scripts.
 ## Design goals
 
 - Keep audio and inference local during normal use.
-- Make push-to-talk state obvious without taking keyboard focus.
+- Make toggle-to-talk state obvious without taking keyboard focus.
 - Return text to the destination selected when recording began.
 - Preserve exact Unicode and multiline content.
 - Never submit or execute a transcript automatically.

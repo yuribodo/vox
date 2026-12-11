@@ -59,7 +59,7 @@ func (r Recorder) Record(ctx context.Context, output string) error {
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		// pw-record commonly reports the interrupt used to finish an explicit
-		// push-to-talk recording. Accept it only when a valid WAV was finalized.
+		// toggle-to-talk recording. Accept it only when a valid WAV was finalized.
 		if ctx.Err() == nil {
 			return fmt.Errorf("pw-record failed: %w", err)
 		}
