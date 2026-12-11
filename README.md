@@ -5,7 +5,7 @@
 
 [Website](https://yuribodo.github.io/vox/) · [Install](#install-and-start-using-vox) · [Architecture](docs/architecture.md) · [Security](SECURITY.md)
 
-**Private, local push-to-talk dictation for Linux. Speak, review, then send.**
+**Private, local toggle-to-talk dictation for Linux. Speak, review, then send.**
 
 Vox records from PipeWire, transcribes locally with Whisper, and pastes the
 result into the text field you started from. A compact Flow Bar shows the live
@@ -22,11 +22,11 @@ submits a prompt, or executes transcribed text.
 ## How it feels
 
 1. Focus any text field.
-2. Press `Super+V`.
+2. Press and release `Super+V` to start recording.
 3. Confirm the microphone shown in the Flow Bar; click its name to switch if
    needed.
 4. Speak while the Flow Bar reacts to your voice.
-5. Press `Super+V` again.
+5. Press and release `Super+V` again to stop and transcribe.
 6. Review the pasted text and press Enter yourself when it is ready.
 
 `Ctrl+Alt+Space` is installed as a fallback shortcut.
@@ -113,11 +113,16 @@ build artifacts, then compiles whisper.cpp locally. Expect roughly 1.3 GiB of
 disk use and an 834 MiB model download. The first run can take several minutes,
 depending on the connection and CPU.
 
-`make doctor` should report `ok` for PipeWire, the NVIDIA driver, the Whisper
-runtime/model, and CUDA user-space libraries. tmux is required only for the
-terminal-specific insertion commands. Do not install the shortcut until these
-checks pass; use the [troubleshooting guide](docs/troubleshooting.md) if one is
-reported as unavailable.
+`make doctor` prints a JSON report and exits nonzero when a required check
+fails. The PipeWire and WirePlumber tools, the NVIDIA driver, and the Whisper
+runtime/model files must be present. Missing tmux is non-blocking for desktop
+dictation, but terminal-specific insertion commands still require it. The CUDA loader-cache
+check is advisory because libraries can also be found through other runtime
+search paths. A passing report does not validate audio capture, GPU inference,
+Cinnamon/X11, GTK, or installed shortcuts: also check [Requirements](#requirements)
+and complete the first-dictation test below. See the
+[troubleshooting guide](docs/troubleshooting.md#first-checks) for report fields
+and failure handling.
 
 Optional: `make fetch-llm` adds the local transcript polish (llama.cpp and the
 462 MiB S1-mini model by Superwhisper). Vox uses it automatically once installed; see
@@ -134,28 +139,76 @@ make desktop-shortcut
 This installs `Super+V`, the fallback `Ctrl+Alt+Space`, `Super+Shift+V`
 (paste the latest transcript again), and `Super+Alt+V` (history window) for
 the current user.
-The shortcut points to this checkout, so keep the repository in place. If it is
-moved, rebuild Vox and run `make desktop-shortcut` again.
+The shortcuts store the absolute path to this checkout. If you need to move
+it, wait until Vox is no longer recording or processing, then:
+
+1. Verify the existing Vox entries as described in
+   [Remove the desktop shortcuts](#remove-the-desktop-shortcuts).
+2. Run `make remove-desktop-shortcut` from the old checkout, then move the folder.
+3. From the new checkout, run `rm -rf .local/runtime` and then
+   `make fetch-whisper`, plus any other `make fetch-*` step you had run. The
+   compiled runtimes link their libraries by absolute path, so they must be
+   rebuilt after a move; the downloaded models and sources are reused.
+4. Run `make desktop-shortcut`. It rebuilds Vox and installs the shortcuts with
+   the new path. Then make a test dictation.
+
+If you already moved the checkout, reinstalling alone can fail because the
+old entries still point to the previous path. Once you have verified that
+those entries belong to the old checkout, run the removal command from the
+new checkout, rebuild the Whisper runtime as in step 3, then run
+`make desktop-shortcut` there.
 
 ### 4. Make the first dictation
 
 1. Focus an editable text field.
-2. Press `Super+V` and confirm that the Flow Bar says `REC`.
+2. Press and release `Super+V` and confirm that the Flow Bar says `REC`.
 3. Speak in English.
-4. Press `Super+V` again and wait for the text to be pasted.
+4. Press and release `Super+V` again and wait for the text to be pasted.
 5. Review the text and press Enter yourself only when it is ready.
 
-If `Super+V` is already used by another application, use `Ctrl+Alt+Space`. Vox
-does not need a background daemon or login service.
+Recording continues after you release the keys. After the shortcuts are
+installed, `Ctrl+Alt+Space` provides the same start/stop behavior if another
+application intercepts `Super+V`. The installer refuses conflicting custom
+keybindings; resolve those conflicts before installing. Vox does not need a
+background daemon or login service.
 
 ### Remove the desktop shortcuts
+
+Wait until Vox is no longer recording or processing. From a terminal in the
+same Cinnamon session and user account, inspect the shortcut list and all four
+paths. These commands only read settings:
+
+```bash
+(
+  gsettings get org.cinnamon.desktop.keybindings custom-list || exit 1
+  for id in vox-toggle vox-toggle-fallback vox-paste-last vox-history; do
+    printf '\n%s:\n' "$id"
+    gsettings list-recursively \
+      "org.cinnamon.desktop.keybindings.custom-keybinding:/org/cinnamon/desktop/keybindings/custom-keybindings/$id/" || exit 1
+  done
+)
+```
+
+An ID is unused only if it is not listed, `name` and `command` are empty
+strings (`''`), and `binding` is an empty array (`[]` or `@as []`). Unlisted
+IDs with other values still count. For every ID in use, verify that its
+`command` points to the exact absolute path of the
+expected checkout's `scripts/vox-desktop-toggle.sh` (the old path when moving).
+It must have no arguments for `vox-toggle` or `vox-toggle-fallback`,
+`--paste-last` for `vox-paste-last`, or `--history` for `vox-history`.
+Read the stored values as text; do not run them.
+
+**Do not remove anything if inspection fails, any field cannot be read, or
+any ID in use has a missing or different command.** The remover resets all
+four IDs without checking their commands. Once verified, run:
 
 ```bash
 make remove-desktop-shortcut
 ```
 
 The installer and remover are idempotent. They manage only the four Vox custom
-keybindings and refuse to replace another custom shortcut using the same keys.
+keybindings, and the installer refuses to replace another custom shortcut
+using the same keys.
 
 ## What happens during a dictation
 
