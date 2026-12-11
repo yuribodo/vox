@@ -196,7 +196,7 @@ func (t Transcriber) Transcribe(ctx context.Context, request asr.Request) (asr.R
 	result.Text = Clean(result.Text, t.Rules)
 	if t.LLM != nil && result.Text != "" {
 		started := time.Now()
-		polished, err := t.LLM.Polish(ctx, result.Text)
+		polished, err := t.tracedPolish(ctx, result.Text)
 		result.Latency += time.Since(started)
 		if err != nil {
 			if t.Warn != nil {

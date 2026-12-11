@@ -15,6 +15,14 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   dictations and stops them after `VOX_WARM_IDLE` idle minutes. Whisper stays
   warm when llama-server fails to load, supervisor errors go to `warm.log`, and
   a failed supervisor is not relaunched for 10 minutes.
+- Optional OpenTelemetry tracing. `VOX_TELEMETRY=otlp` exports one trace per
+  dictation over OTLP/HTTP to the endpoint you choose, with whisper.cpp
+  inference described by the GenAI semantic conventions and benchmark
+  results as `gen_ai.evaluation.result` events. The S1-mini polish gets its
+  own `chat` span with the guard's verdict, and both inference spans say
+  whether a warm server did the work. Off by default; transcript
+  text and the destination window are a separate opt-in
+  (`VOX_TELEMETRY_CAPTURE_CONTENT=true`). `vox doctor` reports the setting.
 
 ### Security
 

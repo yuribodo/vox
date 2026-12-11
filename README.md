@@ -328,7 +328,10 @@ Vox treats every transcript as untrusted text.
 - Recorder state is bound to the Linux process start time before Vox sends a
   signal, preventing a stale PID from targeting an unrelated process.
 - Model inference is local. Network access is used only by the explicit model
-  preparation scripts.
+  preparation scripts and, when you turn it on, by OpenTelemetry export to the
+  endpoint you configure. Telemetry is off by default; transcripts and window
+  titles are added only with `VOX_TELEMETRY_CAPTURE_CONTENT=true`. See
+  [Telemetry](docs/telemetry.md).
 - Private benchmark audio, manifests, generated transcripts, model weights,
   and local runtimes are gitignored.
 - Failed audio is preserved so it can be inspected or recovered. The user
@@ -481,6 +484,10 @@ notice and keeps using the one-shot binaries.
 | `VOX_LLM_MODEL` | Project-local S1-mini | Override polish model path |
 | `VOX_WARM` | On | `0` loads the models for every dictation instead of keeping them warm, and ignores warm servers already running (they keep their GPU memory until they idle out; `pkill -f 'vox warm'` stops them now) |
 | `VOX_WARM_IDLE` | `10` | Minutes without dictation before the warm servers exit |
+| `VOX_TELEMETRY` | off | `otlp` or `console` turns on OpenTelemetry traces; see [Telemetry](docs/telemetry.md) |
+| `VOX_TELEMETRY_CAPTURE_CONTENT` | off | `true` adds transcript text and the destination window to those traces |
+
+Vox follows the standard `OTEL_EXPORTER_OTLP_*` variables for where traces go. With `VOX_TELEMETRY` unset, it exports nothing.
 
 ## Benchmarked configuration
 
@@ -621,6 +628,7 @@ Before publishing changes, run `npm run lint`, `npm run typecheck`, and
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Performance evidence and interpretation](docs/performance.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [Telemetry with OpenTelemetry](docs/telemetry.md)
 - [Pinned dependencies and licenses](docs/dependencies.md)
 - [Manual tmux integration checklist](docs/manual-integration.md)
 - [Benchmark dataset and procedure](benchmarks/README.md)

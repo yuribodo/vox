@@ -2,12 +2,17 @@ package benchmark
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/yuribodo/vox/internal/asr"
+	"github.com/yuribodo/vox/internal/telemetry"
 )
 
 type ModeResult struct {
@@ -43,6 +48,9 @@ type Report struct {
 // polished transcriber skips that mode.
 func Run(ctx context.Context, transcriber, polished asr.Transcriber, manifest Manifest) Report {
 	report := Report{GeneratedAt: time.Now().UTC()}
+	ctx, span := telemetry.Tracer().Start(ctx, "vox.benchmark",
+		trace.WithAttributes(attribute.Int(telemetry.AttrBenchmarkSamples, len(manifest.Samples))))
+	defer span.End()
 	for _, sample := range manifest.Samples {
 		result := SampleResult{ID: sample.ID, Category: sample.Category, Audio: sample.Audio}
 		if _, err := os.Stat(sample.Audio); err != nil {
@@ -69,6 +77,51 @@ func Run(ctx context.Context, transcriber, polished asr.Transcriber, manifest Ma
 }
 
 func runMode(ctx context.Context, transcriber asr.Transcriber, sample Sample, mode, hotwords string) ModeResult {
+	attributes := []attribute.KeyValue{
+		attribute.String(telemetry.AttrBenchmarkCategory, telemetry.Label(sample.Category)),
+		attribute.String(telemetry.AttrBenchmarkMode, mode),
+	}
+	if telemetry.CaptureContent(ctx) {
+		attributes = append(attributes, attribute.String(telemetry.AttrBenchmarkSampleID, telemetry.Label(sample.ID)))
+	}
+	ctx, span := telemetry.Tracer().Start(ctx, "vox.benchmark.sample", trace.WithAttributes(attributes...))
+	defer span.End()
+	result := transcribeMode(ctx, transcriber, sample, mode, hotwords)
+	if result.Error != "" {
+		telemetry.Fail(ctx, span, "transcription_failed", errors.New(result.Error))
+		return result
+	}
+	recordEvaluations(span, result)
+	return result
+}
+
+// recordEvaluations attaches each quality metric as a gen_ai.evaluation.result
+// event on the sample span, whose child is the transcription span.
+func recordEvaluations(span trace.Span, result ModeResult) {
+	evaluation := func(name string, value float64, label string) {
+		span.AddEvent(telemetry.EventGenAIEvaluationResult, trace.WithAttributes(
+			attribute.String(telemetry.AttrGenAIEvaluationName, name),
+			attribute.Float64(telemetry.AttrGenAIEvaluationScoreValue, value),
+			attribute.String(telemetry.AttrGenAIEvaluationScoreLabel, label),
+		))
+	}
+	passFail := func(pass bool) string {
+		if pass {
+			return "pass"
+		}
+		return "fail"
+	}
+	evaluation("vox.word_error_rate", result.WER, passFail(result.WER == 0))
+	evaluation("vox.term_recall", result.TermRecall.Rate(), passFail(result.TermRecall.Rate() == 1))
+	evaluation("vox.identifier_accuracy", result.IdentifierRecall.Rate(), passFail(result.IdentifierRecall.Rate() == 1))
+	hallucination := 0.0
+	if result.Hallucination {
+		hallucination = 1
+	}
+	evaluation("vox.hallucination", hallucination, passFail(!result.Hallucination))
+}
+
+func transcribeMode(ctx context.Context, transcriber asr.Transcriber, sample Sample, mode, hotwords string) ModeResult {
 	request := asr.Request{AudioPath: sample.Audio, HotwordsPath: hotwords, DecodingMethod: "greedy_search"}
 	if hotwords != "" {
 		request.DecodingMethod = "modified_beam_search"

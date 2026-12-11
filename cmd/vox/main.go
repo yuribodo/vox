@@ -18,10 +18,13 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+
 	"github.com/yuribodo/vox/internal/asr"
 	"github.com/yuribodo/vox/internal/benchmark"
 	"github.com/yuribodo/vox/internal/polish"
 	"github.com/yuribodo/vox/internal/record"
+	"github.com/yuribodo/vox/internal/telemetry"
 	voxtmux "github.com/yuribodo/vox/internal/tmux"
 	"github.com/yuribodo/vox/internal/toggle"
 	"github.com/yuribodo/vox/internal/warm"
@@ -41,15 +44,45 @@ Usage:
   vox toggle (--target <tmux-pane> | --output <path>) [--source <pipewire-node>]
   vox cancel
 
-Safety: insert and toggle paste text but never submit it.`
+Safety: insert and toggle paste text but never submit it.
+
+Telemetry: off unless VOX_TELEMETRY=otlp or console; see docs/telemetry.md.`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := run(ctx, os.Args[1:]); err != nil {
+	ctx, shutdownTelemetry := setupTelemetry(ctx, os.Args[1:])
+	err := run(ctx, os.Args[1:])
+	// Flush before reporting: the desktop controller shows the last stderr
+	// line, so the command's own error must come after any telemetry warning.
+	if flushErr := shutdownTelemetry(); flushErr != nil {
+		fmt.Fprintln(os.Stderr, "vox: telemetry:", flushErr)
+	}
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "vox:", err)
 		os.Exit(1)
 	}
+}
+
+// setupTelemetry enables OpenTelemetry tracing when the user opted in. It
+// never stops a command: a bad configuration is reported and tracing stays off.
+func setupTelemetry(ctx context.Context, args []string) (context.Context, func() error) {
+	if len(args) > 0 && args[0] == "warm" {
+		// The warm supervisor records no spans; it only keeps servers loaded.
+		return ctx, func() error { return nil }
+	}
+	config, err := telemetry.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "vox: telemetry:", err)
+	}
+	shutdown, err := telemetry.Setup(ctx, config, version, os.Getenv, os.Stderr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "vox: telemetry:", err)
+	}
+	if len(args) > 0 && telemetry.InheritsTraceContext(args[0], os.Getenv) {
+		ctx = telemetry.ContextFromEnvironment(ctx, os.Getenv)
+	}
+	return telemetry.WithContentCapture(ctx, config.CaptureContent), shutdown
 }
 
 func run(ctx context.Context, args []string) error {
@@ -161,6 +194,12 @@ func doctor(root string) error {
 		cuda.Detail = "Advisory loader-cache check only: libraries may be available through runtime search paths. Verify GPU inference and see README Requirements."
 	}
 	checks = append(checks, cuda)
+	telemetryConfig, telemetryErr := telemetry.ConfigFromEnv(os.Getenv)
+	if telemetryErr != nil {
+		checks = append(checks, doctorCheck{Name: "telemetry", Status: "invalid", Required: false, Detail: telemetryErr.Error()})
+	} else {
+		checks = append(checks, doctorCheck{Name: "telemetry", Status: telemetryConfig.Describe(os.Getenv), Required: false})
+	}
 	return writeDoctorReport(os.Stdout, checks)
 }
 
@@ -237,7 +276,7 @@ func benchmarkCommand(ctx context.Context, root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	transcriber, err := asr.NewWhisperCPP(asr.DefaultWhisperCPPConfig(root))
+	transcriber, err := newWhisper(root)
 	if err != nil {
 		return err
 	}
@@ -309,7 +348,11 @@ func toggleCommand(ctx context.Context, root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	toggler := toggle.Toggle{Recorder: record.Recorder{Binary: "pw-record", Target: *source}, Transcriber: transcriber}
+	toggler := toggle.Toggle{
+		Recorder:       record.Recorder{Binary: "pw-record", Target: *source},
+		Transcriber:    transcriber,
+		SpanAttributes: destinationAttributes(ctx, os.Getenv),
+	}
 	var state string
 	if *target != "" {
 		state, err = toggler.Run(ctx, *target)
@@ -379,12 +422,23 @@ func newTranscriber(root string) (asr.Transcriber, error) {
 		rules = nil
 	}
 	return polish.Transcriber{
-		Inner:          whisper,
+		Inner:          asr.Instrument(whisper, whisperConfig.ModelInfo()),
 		VocabularyPath: filepath.Join(config, "vocabulary.txt"),
 		Rules:          slices.Concat(polish.DefaultRules, rules),
 		LLM:            llm,
 		Warn:           func(err error) { fmt.Fprintf(os.Stderr, "vox: %v; using the Whisper text\n", err) },
 	}, nil
+}
+
+// newWhisper is plain Whisper without the developer prompt or polish, for the
+// benchmark's raw modes.
+func newWhisper(root string) (asr.Transcriber, error) {
+	config := asr.DefaultWhisperCPPConfig(root)
+	whisper, err := asr.NewWhisperCPP(config)
+	if err != nil {
+		return nil, err
+	}
+	return asr.Instrument(whisper, config.ModelInfo()), nil
 }
 
 func warmEnabled() bool { return os.Getenv("VOX_WARM") != "0" }
@@ -399,16 +453,22 @@ func warmServers(dir string) (func(context.Context) string, func(context.Context
 	whisper := func(ctx context.Context) string {
 		// A short recording can stop before the servers finish loading. Wait
 		// rather than fall back: the CLI cannot fit beside them in 4 GiB VRAM.
+		started := time.Now()
+		url := ""
 		if state, ok := warm.Ready(ctx, dir, 30*time.Second); ok {
-			return state.WhisperURL()
+			url = state.WhisperURL()
 		}
-		return ""
+		telemetry.RecordWarm(ctx, url != "", time.Since(started))
+		return url
 	}
 	llm := func(ctx context.Context) *http.Client {
+		started := time.Now()
+		var client *http.Client
 		if state, ok := warm.Ready(ctx, dir, 0); ok && state.LLMSocket != "" {
-			return warm.UnixClient(state.LLMSocket)
+			client = warm.UnixClient(state.LLMSocket)
 		}
-		return nil
+		telemetry.RecordWarm(ctx, client != nil, time.Since(started))
+		return client
 	}
 	return whisper, llm
 }
@@ -443,6 +503,23 @@ func warmConfig(root string) warm.Config {
 		}
 	}
 	return config
+}
+
+// destinationAttributes describes where a desktop dictation goes. The desktop
+// controller provides the window class and title only when the user turned on
+// content capture; Vox drops them otherwise.
+func destinationAttributes(ctx context.Context, getenv func(string) string) []attribute.KeyValue {
+	if !telemetry.CaptureContent(ctx) {
+		return nil
+	}
+	var attributes []attribute.KeyValue
+	if app := telemetry.Label(getenv(telemetry.EnvDestinationApp)); app != "" {
+		attributes = append(attributes, attribute.String(telemetry.AttrDestinationApp, app))
+	}
+	if title := telemetry.Label(getenv(telemetry.EnvDestinationTitle)); title != "" {
+		attributes = append(attributes, attribute.String(telemetry.AttrDestinationTitle, title))
+	}
+	return attributes
 }
 
 func projectRoot() (string, error) {

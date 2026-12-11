@@ -18,6 +18,7 @@ import (
 	"time"
 
 	voxaudio "github.com/yuribodo/vox/internal/audio"
+	"github.com/yuribodo/vox/internal/telemetry"
 )
 
 type WhisperCPPConfig struct {
@@ -79,6 +80,7 @@ func (w *WhisperCPP) Transcribe(ctx context.Context, request Request) (Result, e
 			if err == nil {
 				return result, nil
 			}
+			telemetry.RecordWarmFallback(ctx)
 			if w.config.Warn != nil {
 				w.config.Warn(err)
 			}
