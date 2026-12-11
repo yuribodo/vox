@@ -31,6 +31,11 @@ func TestClean(t *testing.T) {
 		{"No. No. Stop.", "No. No. Stop."},
 		{"Album and umbrella stay", "Album and umbrella stay"},
 		{"I said what is the quote", "I said what is the quote"},
+		{".env is missing", ".env is missing"},
+		{"Fix it. .env is missing", "Fix it. .env is missing"},
+		{"Run it. ./build.sh now", "Run it. ./build.sh now"},
+		{"What?! ...okay", "What?! ...okay"},
+		{"Done!", "Done!"},
 	}
 	for _, test := range tests {
 		if got := Clean(test.in, rules); got != test.want {
