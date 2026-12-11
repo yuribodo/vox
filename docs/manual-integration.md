@@ -43,7 +43,7 @@ For each CLI, verify the full text remains in the editable input buffer, focus
 can move during transcription, and nothing is submitted until Enter is pressed
 manually.
 
-## Push-to-talk
+## Toggle-to-talk
 
 1. Run `./vox toggle --target "$TMUX_PANE"` and speak.
 2. Run the exact command again to stop.
