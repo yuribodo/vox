@@ -5,7 +5,7 @@
 
 [Website](https://yuribodo.github.io/vox/) · [Install](#install-and-start-using-vox) · [Architecture](docs/architecture.md) · [Security](SECURITY.md)
 
-**Private, local push-to-talk dictation for Linux. Speak, review, then send.**
+**Private, local toggle-to-talk dictation for Linux. Speak, review, then send.**
 
 Vox records from PipeWire, transcribes locally with Whisper, and pastes the
 result into the text field you started from. A compact Flow Bar shows the live
@@ -22,11 +22,11 @@ submits a prompt, or executes transcribed text.
 ## How it feels
 
 1. Focus any text field.
-2. Press `Super+V`.
+2. Press and release `Super+V` to start recording.
 3. Confirm the microphone shown in the Flow Bar; click its name to switch if
    needed.
 4. Speak while the Flow Bar reacts to your voice.
-5. Press `Super+V` again.
+5. Press and release `Super+V` again to stop and transcribe.
 6. Review the pasted text and press Enter yourself when it is ready.
 
 `Ctrl+Alt+Space` is installed as a fallback shortcut.
@@ -141,13 +141,16 @@ moved, rebuild Vox and run `make desktop-shortcut` again.
 ### 4. Make the first dictation
 
 1. Focus an editable text field.
-2. Press `Super+V` and confirm that the Flow Bar says `REC`.
+2. Press and release `Super+V` and confirm that the Flow Bar says `REC`.
 3. Speak in English.
-4. Press `Super+V` again and wait for the text to be pasted.
+4. Press and release `Super+V` again and wait for the text to be pasted.
 5. Review the text and press Enter yourself only when it is ready.
 
-If `Super+V` is already used by another application, use `Ctrl+Alt+Space`. Vox
-does not need a background daemon or login service.
+Recording continues after you release the keys. After the shortcuts are
+installed, `Ctrl+Alt+Space` provides the same start/stop behavior if another
+application intercepts `Super+V`. The installer refuses conflicting custom
+keybindings; resolve those conflicts before installing. Vox does not need a
+background daemon or login service.
 
 ### Remove the desktop shortcuts
 

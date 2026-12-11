@@ -23,7 +23,7 @@ import (
 
 const version = "0.1.0"
 
-const usage = `vox: private local push-to-talk dictation
+const usage = `vox: private local toggle-to-talk dictation
 
 Usage:
   vox version
