@@ -25,6 +25,8 @@ desktop integration scripts.
 | Flow Bar | `scripts/vox-overlay.py` | Render recording feedback and expose the current microphone picker |
 | Source helper | `scripts/vox_audio_sources.py` | Enumerate real PipeWire capture nodes and change the WirePlumber default |
 | X11 paste helper | `scripts/paste-x11.py` | Reactivate the captured window, paste without Enter, and restore clipboard content |
+| History store | `scripts/vox_history.py` | Private, locked transcript history: append, list, delete, clear |
+| History window | `scripts/vox-history-window.py` | Search, paste, copy, and delete history entries |
 | Shortcut installer | `scripts/install-desktop-shortcut.py` | Manage Cinnamon GSettings bindings idempotently |
 
 ## Desktop dictation path
@@ -85,17 +87,68 @@ The overlay uses a GTK notification window that:
    private temporary output directory, and parses bounded whisper.cpp JSON.
 4. The exact non-empty transcript is created with `O_EXCL` and `0600`
    permissions. Existing output is never overwritten.
-5. The X11 helper snapshots existing clipboard text or image content.
-6. It temporarily publishes the transcript without requesting clipboard-manager
+5. The controller appends the transcript to the persistent history (see below)
+   before any paste attempt. A history failure is logged and does not block the
+   paste; the runtime transcript is then kept even after a successful paste.
+6. The X11 helper snapshots existing clipboard text or image content.
+7. It temporarily publishes the transcript without requesting clipboard-manager
    persistence, reactivates the captured window, and sends `Ctrl+V` with
-   modifiers cleared.
-7. It keeps the GTK event loop active while the destination requests the X11
+   modifiers cleared. Terminals detected by their `WM_CLASS` receive
+   `Ctrl+Shift+V` instead; `VOX_PASTE_KEY` overrides the key. Terminal pastes
+   (and any override) replace newlines and control characters with spaces so
+   the transcript cannot submit a shell line or end a bracketed paste early.
+8. It keeps the GTK event loop active while the destination requests the X11
    selection, then restores and re-publishes only the previous clipboard
    content.
-8. The controller deletes successful transcript/target state and publishes the
+9. The controller deletes successful transcript/target state and publishes the
    `done` state. The toggle deletes successful audio and recording state.
 
 The paste helper never sends Enter.
+
+### Paste last (`Super+Shift+V`)
+
+`vox-desktop-toggle.sh --paste-last` takes the same controller lock, reads the
+newest history entry into a private `0600` file in the runtime directory,
+pastes it with the same X11 helper into the window focused at that moment, and
+deletes the temporary file. It publishes `done` or a friendly `error` (no
+focused window, empty history, history disabled, paste failed). It is a silent
+no-op while Vox is recording (`recording.json` exists) or busy (another
+controller holds the lock while transcribing or pasting), so it can neither
+interrupt a dictation nor replace the `recording` Flow Bar state.
+
+### History window (`Super+Alt+V`)
+
+`vox-desktop-toggle.sh --history` follows the same rules as `--paste-last`
+(controller lock, silent no-op while recording or busy). It reads
+`xdotool getactivewindow` before the window exists, so the target is the
+window the user was working in, and starts `vox-history-window.py --window-id N`
+detached (`setsid`, controller lock closed, output appended to
+`desktop-overlay.log`). Without a valid window ID the window still opens, with
+Paste disabled.
+
+- Single instance: the window is a `Gtk.Application` with a fixed application
+  ID. A second launch only activates the running instance on the session bus,
+  which comes to the front. Without a session bus, GLib falls back to a
+  non-unique instance.
+- The window closes when it loses focus, so its target can never go stale:
+  after the user moves to another window, the next `Super+Alt+V` captures that
+  window. Focus loss is ignored while a paste runs (the window hides itself)
+  and while the Clear confirmation is open.
+- Paste hides the window, pipes the entry to `paste-x11.py` (so the clipboard
+  is restored and Enter is never sent), and closes on success. On failure the
+  window comes back with a message. A helper still running after 15 seconds
+  gets `SIGTERM`, which `paste-x11.py` turns into an exception so its clipboard
+  restore still runs; `SIGKILL` follows only if it has not exited 3 seconds
+  later. While the helper runs, the window keeps
+  serving X11 events, because after a Copy it owns the clipboard the helper
+  snapshots.
+- Copy sets the clipboard and calls `clipboard.store()`, so a clipboard
+  manager keeps the text after the window exits. This is an explicit user
+  action, unlike the transient transcript in a paste.
+- Delete and Clear use `vox_history.delete`/`clear` and identify entries by
+  ID, never by position.
+- Search folds case and accents (`NFKD` without combining marks, then
+  `casefold`); every word in the query must appear in the entry.
 
 ## tmux dictation path
 
@@ -140,7 +193,8 @@ The default runtime root is `${XDG_RUNTIME_DIR}/vox`. If
 | `recording-*.wav` | Private audio being recorded or preserved after failure | Deleted on success |
 | `desktop-target.json` | Captured X11 window ID/title | One desktop dictation |
 | `desktop-source.json` | Explicit PipeWire node ID, name, and display label | Last selected source |
-| `desktop-transcript.txt` | Exact text awaiting desktop paste | Deleted after successful paste |
+| `desktop-transcript.txt` | Exact text awaiting desktop paste | Deleted after successful paste, unless the history append failed |
+| `.desktop-paste-last.*` | Newest history text being pasted by `--paste-last` | Deleted when that command exits |
 | `desktop-status.json` | Flow Bar state and friendly message | Last desktop state |
 | `desktop-command.log` | Technical CLI/paste detail | Replaced each shortcut command |
 | `desktop-overlay.log` | GTK startup/runtime diagnostics | Appended across sessions |
@@ -149,6 +203,36 @@ The default runtime root is `${XDG_RUNTIME_DIR}/vox`. If
 
 The runtime directory must be a real directory owned by the current user and is
 forced to mode `0700`; sensitive JSON and transcript files are mode `0600`.
+
+## Transcript history
+
+`scripts/vox_history.py` keeps `${XDG_DATA_HOME:-$HOME/.local/share}/vox/history.jsonl`
+(a relative `XDG_DATA_HOME` is ignored, per the XDG spec). Each line is a JSON
+object with `id`, `timestamp`, and `text`. Window titles are deliberately not stored:
+they can contain sensitive data and would outlive the session.
+
+- The directory is refused if it is a symlink or not owned by the current user,
+  and is forced to `0700`. The file is opened with `O_NOFOLLOW` and must be a
+  regular file owned by the current user.
+- Each append or delete rewrites the newest 50 entries to a `mkstemp` file
+  (`0600`), then `fsync` and `os.replace`, so a crash leaves either the old or
+  the new history. Readers never see a partial file.
+- Append, delete, and clear hold an exclusive `flock` on `history.lock`
+  (`0600`, opened with `O_NOFOLLOW`, owner-checked) in the history directory,
+  so writers from the dictation controller and the history window cannot drop
+  each other's changes, and a clear cannot race an append.
+- `id` is a random UUID set on append. Entries written before IDs existed get a
+  stable ID derived from a SHA-256 of their timestamp and text, which is stored
+  on the next write. IDs stay valid when other entries are added or removed.
+- Empty, NUL-containing, or over 1 MiB text is rejected. Malformed lines are
+  skipped on read and therefore dropped by the next append or delete, which
+  rewrites only the valid entries.
+- `VOX_HISTORY=0` disables writing; `last` then exits with status 4. An empty
+  history exits with status 3. `list` prints a JSON array, newest first;
+  `delete ID` removes one entry (status 1 if it is gone); `clear` deletes the
+  file.
+
+Unlike the runtime directory, this file persists across reboots.
 
 ## ASR boundary
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -13,6 +14,8 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
+
+from vox_paste_keys import prepare_paste  # noqa: E402
 
 
 @dataclass
@@ -89,6 +92,9 @@ def paste(window_id: str, text: str) -> None:
         raise ValueError("refusing to paste text containing NUL")
 
     xdotool("getwindowname", window_id)
+    paste_key, text = prepare_paste(window_id, text)
+    if not text:
+        raise ValueError("refusing to paste empty text")
     clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
     snapshot = snapshot_clipboard(clipboard)
     try:
@@ -96,7 +102,7 @@ def paste(window_id: str, text: str) -> None:
         # that would ask a clipboard manager to retain sensitive dictated text.
         set_text(clipboard, text)
         xdotool("windowactivate", "--sync", window_id)
-        xdotool("key", "--clearmodifiers", "ctrl+v")
+        xdotool("key", "--clearmodifiers", paste_key)
         # Clipboard transfer is asynchronous on X11. Electron and other clients
         # request the selection after the key event; sleeping here would stop
         # GTK from answering and can make the destination appear frozen.
@@ -105,7 +111,14 @@ def paste(window_id: str, text: str) -> None:
         restore_clipboard(clipboard, snapshot)
 
 
+def terminate(_signum: int, _frame: object) -> None:
+    # An exception unwinds through paste()'s finally, which restores the clipboard.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise SystemExit("vox: paste interrupted")
+
+
 def main() -> int:
+    signal.signal(signal.SIGTERM, terminate)
     parser = argparse.ArgumentParser(description="Paste stdin into an X11 window without submitting")
     parser.add_argument("--window-id", required=True)
     args = parser.parse_args()

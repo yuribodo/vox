@@ -39,7 +39,7 @@ printf 'desktop=%s session=%s\n' \
   "$XDG_CURRENT_DESKTOP" "$XDG_SESSION_TYPE"
 ```
 
-Expected values include `X-Cinnamon` and `x11`. Reinstall both managed
+Expected values include `X-Cinnamon` and `x11`. Reinstall the managed
 shortcuts idempotently:
 
 ```bash
@@ -56,9 +56,23 @@ gsettings get \
 gsettings get \
   org.cinnamon.desktop.keybindings.custom-keybinding:/org/cinnamon/desktop/keybindings/custom-keybindings/vox-toggle-fallback/ \
   binding
+gsettings get \
+  org.cinnamon.desktop.keybindings.custom-keybinding:/org/cinnamon/desktop/keybindings/custom-keybindings/vox-paste-last/ \
+  binding
+gsettings get \
+  org.cinnamon.desktop.keybindings.custom-keybinding:/org/cinnamon/desktop/keybindings/custom-keybindings/vox-history/ \
+  binding
 ```
 
-Expected bindings are `['<Super>v']` and `['<Control><Alt>space']`.
+Expected bindings are `['<Super>v']`, `['<Control><Alt>space']`,
+`['<Super><Shift>v']`, and `['<Super><Alt>v']`.
+
+## The history window does not open or loses copied text
+
+`Super+Alt+V` is ignored while Vox is recording or transcribing. Otherwise,
+check `desktop-overlay.log` in the runtime directory for GTK errors. Copied
+text outlives the window only when a clipboard manager is running; without one,
+paste before pressing `Esc`.
 
 ## The Flow Bar does not appear
 
@@ -134,6 +148,13 @@ inspect it before starting a new dictation, because the next start archives a
 stale desktop transcript with a timestamp.
 
 X11 paste depends on `xdotool` and a functioning Cinnamon clipboard manager.
+
+Terminals paste with `Ctrl+Shift+V`. Vox detects common terminals through
+`xprop WM_CLASS`; if your terminal receives a literal `^V` instead of the text,
+check its class with `xprop WM_CLASS` (then click the window) and either add it
+to `TERMINAL_CLASSES` in `scripts/vox_paste_keys.py` or set `VOX_PASTE_KEY`
+(for example `ctrl+shift+v` or `shift+Insert`) in the environment that runs the
+shortcut.
 Wayland is not supported by this integration.
 
 ## `Nenhuma fala detectada`
