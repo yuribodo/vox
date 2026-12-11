@@ -50,7 +50,7 @@ const (
 // FlushTimeout bounds how long a Vox command waits for the exporter at exit.
 // The desktop controller pastes only after Vox exits, so a slow or missing
 // backend must never hold a dictation for long.
-const FlushTimeout = time.Second
+const FlushTimeout = 250 * time.Millisecond
 
 // flushTimeout is FlushTimeout; tests shorten it.
 var flushTimeout = FlushTimeout
@@ -287,7 +287,9 @@ func newExporter(ctx context.Context, config Config, diagnostics io.Writer) (sdk
 	case ExporterOTLP:
 		// otlptracehttp reads every OTEL_EXPORTER_OTLP_* variable itself
 		// (endpoint, headers, timeout, compression, TLS certificates).
-		var options []otlptracehttp.Option
+		// No retry: each Vox command exits right after the dictation, so a retry
+		// could only run out the flush limit and delay the paste.
+		options := []otlptracehttp.Option{otlptracehttp.WithRetry(otlptracehttp.RetryConfig{Enabled: false})}
 		if config.Endpoint != "" {
 			options = append(options, otlptracehttp.WithEndpointURL(config.Endpoint))
 		}

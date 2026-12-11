@@ -44,8 +44,8 @@ front of a backend that needs another protocol.
 
 An invalid setting never stops a dictation. Vox prints one `vox: telemetry:`
 line and keeps working. Spans are exported in a batch when the command ends,
-with a one-second limit, so an unreachable backend delays the desktop paste by
-at most a second. When the limit is hit, Vox says that the export to the
+with a 250 ms limit and no retries, so an unreachable backend delays the desktop
+paste by at most a quarter of a second. When the limit is hit, Vox says that the export to the
 endpoint (shown without credentials) did not finish and that the unsent spans
 were dropped. A telemetry warning is printed before the command's own error,
 so the Flow Bar still shows the real error.
