@@ -26,7 +26,7 @@ changes. Results describe this repository at the version and date above.
 ## Security properties
 
 - Dictation inference is local. Network access occurs only when the user
-  explicitly prepares pinned dependencies.
+  explicitly prepares dependencies or runs the optional fine-tune.
 - Transcript text is data, never a shell command, and no insertion path sends
   Enter.
 - Runtime state is private, owned by the current user, and rejects a symlinked
@@ -42,8 +42,37 @@ changes. Results describe this repository at the version and date above.
   entries, stores no window titles, and is disabled by `VOX_HISTORY=0`. The
   history window deletes entries by ID and validates the target window ID
   before pasting through the same helper.
+- Warm model servers (`vox warm`) run only after the runtime directory passes
+  the same owner, type, and `0700` checks. whisper-server listens on
+  `127.0.0.1` behind a random 128-bit path token. The supervisor sends the
+  token only after `/proc` shows that every listener on that port is a socket
+  of the whisper-server process it started, so another local user who binds
+  the port first while the model loads gets nothing from the health poll.
+  The token is still passed to whisper-server as `--request-path`, so it is
+  readable in `/proc/<pid>/cmdline` by other local users unless `/proc` is
+  mounted with `hidepid=2` (see residual risk 8); llama-server listens on
+  `llm.sock` inside the private runtime directory. `warm.json` (`0600`) stores
+  only the supervisor PID, port, and token: clients rebuild the loopback URL,
+  require a 32-hex-digit token and the fixed socket path, reject symlinked
+  or non-private state, and trust it only while the supervisor holds its
+  `warm.lock` file lock, never because its recorded PID, which the kernel may
+  have reused, is alive. Server stderr goes to `warm.log` (`0600`, truncated on
+  each start, opened with `O_NOFOLLOW`), followed by any supervisor error;
+  stdout is discarded. A failed supervisor writes a private `warm.failed`
+  marker, and clients skip the warm servers for 10 minutes after it. Each
+  server runs in its own process group, which the supervisor terminates
+  (SIGKILL after 5 seconds) when it exits or idles out, and the kernel
+  signals it if the supervisor dies. The moment a server's leader exits, for
+  any reason, its reaper sends SIGKILL to its group right after reaping it, and
+  nothing signals that group once the reaper has finished. A stop that checks
+  the server just before then can still send one more signal within
+  microseconds of the reap; since the kernel hands out PIDs cyclically, the
+  group ID being reused inside that window is very unlikely, not impossible. Transport errors are logged without the token URL, and every
+  transcript is reduced to a single line before insertion.
 - External downloads use HTTPS-only redirects, immutable revisions or commits,
   and pinned SHA-256 digests. A dirty whisper.cpp source tree is rejected.
+  The optional developer fine-tune (`make finetune`) is the exception: see
+  residual risk 11.
 - CI has read-only repository permissions, no persisted checkout credential,
   fixed action commit SHAs, a timeout, tests, syntax checks, and `govulncheck`.
 
@@ -87,7 +116,7 @@ changes. Results describe this repository at the version and date above.
    for recovery remain in the private runtime directory after some failures.
    Inspect and delete them after recovery; the login runtime is normally cleared
    at session end. Transcripts also persist outside the runtime directory in
-   the transcript history (see 9).
+   the transcript history (see 10).
 4. **Pinned artifacts still require upstream trust.** Digests prevent unnoticed
    changes but do not prove that CMake, whisper.cpp, the models, CUDA, or drivers
    are free of malicious behavior or vulnerabilities.
@@ -97,20 +126,51 @@ changes. Results describe this repository at the version and date above.
 6. **Context prompts appear in process arguments.** Hotword/context vocabulary is
    passed to whisper.cpp as an argument and may be visible to other processes
    with permission to inspect the user's process list. Do not put secrets in a
-   hotword file.
+   hotword file. The warm whisper-server receives the same prompt over its
+   loopback HTTP request instead. Transcripts themselves never appear in
+   process arguments: the one-shot LLM polish reads its prompt from a `0600`
+   file in a new private `0700` temporary directory that is removed after the
+   run, and the warm llama-server receives it over its private Unix socket.
 7. **Captured X11 IDs are best-effort.** Closing a destination window during a
    dictation can cause a safe paste failure; X11 cannot provide the stronger
    destination identity guarantees expected from a modern portal.
-8. **The local account is trusted.** Vox does not defend against malware already
+8. **Warm whisper-server is reachable by other local users.** Any process
+   running as the same user can read the token in `warm.json` or connect to
+   `llm.sock` while the servers are loaded. The pinned whisper-server accepts
+   its path token only as the `--request-path` argument, so the token is also
+   in its command line: unless `/proc` is mounted with `hidepid=2`, any other
+   local user can read it from `/proc/<pid>/cmdline` (or `ps`) and then call
+   `/<token>/inference` to transcribe audio with your loaded model and
+   `/<token>/load` to replace that model with any file they can make readable
+   to you, both as you; later dictations would then use their model. On a
+   shared multi-user machine, set `VOX_WARM=0` to load the models only for
+   each dictation. llama-server is not affected: its socket lives in the
+   private `0700` runtime directory. The proper fix, left as future work, is
+   a small patch to the pinned whisper-server so it reads the prefix from an
+   owner-only source such as an environment variable.
+9. **The local account is trusted.** Vox does not defend against malware already
    running as the same user, a compromised desktop session, kernel, or driver.
-9. **Transcript history persists dictated text.** History is on by default.
-   The last 50 transcripts are stored in plaintext in
-   `${XDG_DATA_HOME:-~/.local/share}/vox/history.jsonl` (mode `0600`). The file
-   survives reboots and ends up in home-directory backups. Delete entries or
-   clear it in the history window (`Super+Alt+V`), or run
-   `scripts/vox_history.py clear`. Disable it by setting `VOX_HISTORY=0` in the
-   desktop session environment (for example `~/.xsessionrc`, then log in again);
-   a variable exported in a terminal does not reach the shortcut.
+10. **Transcript history persists dictated text.** History is on by default.
+    The last 50 transcripts are stored in plaintext in
+    `${XDG_DATA_HOME:-~/.local/share}/vox/history.jsonl` (mode `0600`). The file
+    survives reboots and ends up in home-directory backups. Delete entries or
+    clear it in the history window (`Super+Alt+V`), or run
+    `scripts/vox_history.py clear`. Disable it by setting `VOX_HISTORY=0` in the
+    desktop session environment (for example `~/.xsessionrc`, then log in again);
+    a variable exported in a terminal does not reach the shortcut.
+11. **The developer fine-tune is not fully pinned.** `make finetune` is an
+    optional developer step, never run by dictation or the other preparation
+    scripts. It fetches the S1-mini base model from
+    `superwhisper/s1-mini` at immutable revision
+    `88f6b15896c73bbb13a3b596e0afe8ea0d5150b4` over HTTPS-only redirects, but
+    only `model.safetensors` has a pinned SHA-256; the config, tokenizer, chat
+    template, license, and notice files are pinned by that revision alone. Its
+    Python packages (`torch`, `transformers`, `peft`, `accelerate`,
+    `sentencepiece`, `gguf`) are installed from PyPI by `uv` at their latest
+    versions, without version or hash pins, so they carry the trust and
+    supply-chain risk of PyPI at the time you run it. Only prebuilt wheels are
+    accepted, so no package build or setup script runs during the install, and
+    the fine-tune helpers take no paths from the command line.
 
 ## Publication controls
 
