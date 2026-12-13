@@ -121,7 +121,7 @@ fi
 fetch_and_verify "$model_url" "$model_dir/$model_file" "$model_sha256"
 fetch_and_verify "$vad_url" "$vad_dir/$vad_file" "$vad_sha256"
 
-"$cmake_dir/bin/cmake" --build "$runtime_dir" --target whisper-cli --parallel "$(nproc)"
+"$cmake_dir/bin/cmake" --build "$runtime_dir" --target whisper-cli whisper-server --parallel "$(nproc)"
 
 printf 'Whisper runtime: %s/bin/whisper-cli\n' "$runtime_dir"
 printf 'Whisper model:   %s/%s\n' "$model_dir" "$model_file"
