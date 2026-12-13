@@ -5,11 +5,11 @@ resources after dictation, or noticeably reduce day-to-day performance?
 
 ## Short answer
 
-On the target notebook, Vox has no persistent performance cost. It does not run
-a daemon and it does not leave the Whisper model loaded. Recording and the Flow
-Bar exist only between the two shortcut presses; local inference creates a
-short CPU/GPU burst after the second press, then every Vox-related process
-exits.
+On the target notebook, Vox's only lasting cost is the warm models: after a
+dictation, `vox warm` keeps whisper-server and llama-server loaded (about
+1.9 GiB of VRAM) for 10 idle minutes, then exits. With `VOX_WARM=0` nothing
+stays loaded. Recording and the Flow Bar exist only between the two shortcut
+presses; inference creates a short CPU/GPU burst after the second press.
 
 That transient work is real. If another application is saturating the GPU or
 CPU at the same moment, the two workloads can briefly contend. The current
@@ -142,11 +142,14 @@ Run the private benchmark only when its gitignored manifest/audio are present:
   --report artifacts/whisper-benchmark-report.md
 ```
 
-Check that nothing remains resident after a dictation:
+Check that nothing remains resident after a dictation (with warm models, wait
+for the 10-minute idle timeout first, or run with `VOX_WARM=0`):
 
 ```bash
 pgrep -a -x vox
 pgrep -a -x whisper-cli
+pgrep -a -x whisper-server
+pgrep -a -x llama-server
 pgrep -a -x pw-record
 pgrep -af '^python.*vox-overlay\.py'
 ```

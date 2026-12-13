@@ -544,6 +544,26 @@ func Start(dir, executable string) error {
 	return cmd.Process.Release()
 }
 
+// Stop ends a running supervisor and waits up to wait for it to release its
+// servers: the one-shot CLI cannot fit beside them in 4 GiB of VRAM.
+func Stop(ctx context.Context, dir string, wait time.Duration) {
+	if toggle.EnsurePrivateDir(dir) != nil {
+		return
+	}
+	state, ok := read(dir)
+	if !ok || syscall.Kill(state.PID, syscall.SIGTERM) != nil {
+		return
+	}
+	deadline := time.Now().Add(wait)
+	for alive(dir) && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // Ready waits up to wait for a loading supervisor and returns its state.
 func Ready(ctx context.Context, dir string, wait time.Duration) (State, bool) {
 	if toggle.EnsurePrivateDir(dir) != nil {
