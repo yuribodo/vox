@@ -51,23 +51,25 @@ func TestParseRulesRejectsMalformedLine(t *testing.T) {
 }
 
 type fakeTranscriber struct {
-	got  asr.Request
-	text string
+	got      asr.Request
+	text     string
+	language string
 }
 
 func (f *fakeTranscriber) Transcribe(_ context.Context, request asr.Request) (asr.Result, error) {
 	f.got = request
-	return asr.Result{Text: f.text}, nil
+	return asr.Result{Text: f.text, Language: f.language}, nil
 }
 
 func TestTranscriberAddsPromptAndFallsBackWhenLLMFails(t *testing.T) {
 	inner := &fakeTranscriber{text: "um push it to git hub"}
 	var warned error
 	transcriber := Transcriber{
-		Inner: inner,
-		Rules: DefaultRules,
-		LLM:   &LLM{Binary: "/nonexistent/llama-completion"},
-		Warn:  func(err error) { warned = err },
+		Inner:  inner,
+		Prompt: PromptFor("en", ""),
+		Rules:  DefaultRules,
+		LLM:    &LLM{Binary: "/nonexistent/llama-completion"},
+		Warn:   func(err error) { warned = err },
 	}
 	result, err := transcriber.Transcribe(context.Background(), asr.Request{AudioPath: "a.wav"})
 	if err != nil {
@@ -78,6 +80,38 @@ func TestTranscriberAddsPromptAndFallsBackWhenLLMFails(t *testing.T) {
 	}
 	if result.Text != "Push it to GitHub" || warned == nil {
 		t.Fatalf("text = %q, warned = %v", result.Text, warned)
+	}
+}
+
+func TestTranscriberPolishesOnlyEnglish(t *testing.T) {
+	for _, language := range []string{"pt", "portuguese"} {
+		inner := &fakeTranscriber{text: "roda o npm install", language: language}
+		var warned error
+		transcriber := Transcriber{
+			Inner: inner,
+			LLM:   &LLM{Binary: "/nonexistent/llama-completion"},
+			Warn:  func(err error) { warned = err },
+		}
+		result, err := transcriber.Transcribe(context.Background(), asr.Request{AudioPath: "a.wav"})
+		if err != nil || warned != nil || result.Text != "roda o npm install" {
+			t.Fatalf("%s: text = %q, warned = %v, err = %v; the LLM must not run", language, result.Text, warned, err)
+		}
+	}
+}
+
+func TestPromptFor(t *testing.T) {
+	tests := []struct{ language, promptLanguage, want string }{
+		{"", "", DeveloperPrompt},
+		{"en", "pt", DeveloperPrompt},
+		{"pt", "", developerPrompts["pt"]},
+		{"auto", "pt", developerPrompts["pt"]},
+		{"auto", "", ""}, // the English prompt would turn other speech into English
+		{"de", "", ""},
+	}
+	for _, test := range tests {
+		if got := PromptFor(test.language, test.promptLanguage); got != test.want {
+			t.Errorf("PromptFor(%q, %q) = %q", test.language, test.promptLanguage, got)
+		}
 	}
 }
 

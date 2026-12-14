@@ -426,6 +426,7 @@ func newTranscriber(root string) (asr.Transcriber, error) {
 	}
 	return polish.Transcriber{
 		Inner:          asr.Instrument(whisper, whisperConfig.ModelInfo()),
+		Prompt:         polish.PromptFor(whisperConfig.Language, os.Getenv("VOX_PROMPT_LANGUAGE")),
 		VocabularyPath: filepath.Join(config, "vocabulary.txt"),
 		Rules:          slices.Concat(polish.DefaultRules, rules),
 		LLM:            llm,

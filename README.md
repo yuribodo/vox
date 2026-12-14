@@ -477,6 +477,8 @@ notice and keeps using the one-shot binaries.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `VOX_LANGUAGE` | `en` | Whisper language code (`pt`, `es`, ...) or `auto` to detect it per dictation; see [Languages](#languages) |
+| `VOX_PROMPT_LANGUAGE` | none | With `VOX_LANGUAGE=auto`, which developer prompt to use (`en` or `pt`) |
 | `VOX_THREADS` | `8` | Override Whisper inference thread count |
 | `VOX_WHISPER_BIN` | Project-local binary | Override `whisper-cli` path |
 | `VOX_WHISPER_MODEL` | Project-local Q8_0 model | Override Whisper model path |
@@ -484,12 +486,42 @@ notice and keeps using the one-shot binaries.
 | `VOX_POLISH` | On when installed | `0` disables the local LLM polish |
 | `VOX_LLM_BIN` | Project-local binary | Override `llama-completion` path |
 | `VOX_LLM_MODEL` | Project-local S1-mini | Override polish model path |
-| `VOX_WARM` | On | `0` loads the models for every dictation instead of keeping them warm, and ignores warm servers already running (they keep their GPU memory until they idle out; `pkill -f 'vox warm'` stops them now) |
+| `VOX_WARM` | On | `0` loads the models for every dictation instead of keeping them warm; warm servers already running are stopped first, so the one-shot Whisper has the GPU memory it needs |
 | `VOX_WARM_IDLE` | `10` | Minutes without dictation before the warm servers exit |
 | `VOX_TELEMETRY` | off | `otlp` or `console` turns on OpenTelemetry traces; see [Telemetry](docs/telemetry.md) |
 | `VOX_TELEMETRY_CAPTURE_CONTENT` | off | `true` adds transcript text and the destination window to those traces |
 
 Vox follows the standard `OTEL_EXPORTER_OTLP_*` variables for where traces go. With `VOX_TELEMETRY` unset, it exports nothing.
+
+### Languages
+
+Vox transcribes English by default. Set `VOX_LANGUAGE` to another Whisper
+language code, or to `auto` if you dictate in more than one language:
+
+```sh
+export VOX_LANGUAGE=auto          # detect the language of each dictation
+export VOX_PROMPT_LANGUAGE=pt     # the language most of your dictations are in
+```
+
+Two things follow the language:
+
+- **The developer prompt.** Whisper copies its prompt's language, so the
+  English prompt turns Portuguese speech into an English translation, even
+  with `VOX_LANGUAGE=pt`. Vox has prompts for `en` and `pt`; with `auto` it
+  uses the one named by `VOX_PROMPT_LANGUAGE`, and no prompt if that is unset.
+- **The S1-mini polish** runs only when Whisper transcribed English; it is an
+  English normalizer and would rewrite other languages.
+
+Measured on the target notebook (word error rate, required terms found):
+
+| Setting | 30 English samples | 16 Portuguese samples | 107 s real Portuguese dictation |
+| --- | ---: | ---: | ---: |
+| default (`en`) | 16.3%, 20/24 | 72.6% (translated), 38/49 | 97% (translated) |
+| `auto` + `VOX_PROMPT_LANGUAGE=pt` | 16.7%, 18/24 | 16.0%, 39/49 | 4.4% |
+| `pt` | 13.3%\*, 18/24 | 16.6%, 40/49 | 4.8% |
+
+\* Without the polish, which removes spoken self-corrections that these
+references keep. The Portuguese samples are synthetic (Piper `pt_BR-faber`).
 
 ## Benchmarked configuration
 

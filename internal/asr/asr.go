@@ -16,7 +16,10 @@ type Request struct {
 }
 
 type Result struct {
-	Text             string        `json:"text"`
+	Text string `json:"text"`
+	// Language is the language Whisper transcribed in: an ISO code from the
+	// CLI, a lowercase name ("portuguese") from whisper-server.
+	Language         string        `json:"language,omitempty"`
 	AudioDuration    time.Duration `json:"audio_duration"`
 	Latency          time.Duration `json:"latency"`
 	ModelLoadLatency time.Duration `json:"model_load_latency,omitempty"`

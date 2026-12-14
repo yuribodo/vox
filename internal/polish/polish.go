@@ -25,6 +25,34 @@ const DeveloperPrompt = "Let's review the code in the useEffect hook, then push 
 	"Run npm install, check the .env file and api/routes.ts, and open a PR. " +
 	"I'm using Claude Code, TypeScript, React, Next.js, Node.js, Python, Go, Docker, kubectl, PostgreSQL, JSON, YAML, and the CLI."
 
+// Whisper also copies the prompt's language: the English prompt turns
+// Portuguese speech into an English translation, even with -l pt. So each
+// language gets its own prompt, and a language without one gets none.
+var developerPrompts = map[string]string{
+	"en": DeveloperPrompt,
+	"pt": "Vamos revisar o código no hook useEffect e depois dar push no GitHub. " +
+		"Roda o npm install, confere o arquivo .env e abre um PR. " +
+		"Estou usando o Claude Code, TypeScript, React, Next.js, Python, Docker e a CLI.",
+}
+
+// PromptFor returns the developer prompt for a Whisper language: language
+// itself, or for auto the language most dictations are in (promptLanguage).
+func PromptFor(language, promptLanguage string) string {
+	if language == "" {
+		language = "en"
+	}
+	if language == "auto" {
+		language = promptLanguage
+	}
+	return developerPrompts[language]
+}
+
+// english reports whether Whisper transcribed in English. S1-mini only
+// normalizes English: elsewhere it would translate or rewrite the text.
+func english(language string) bool {
+	return language == "" || language == "en" || language == "english"
+}
+
 // Rule replaces a misheard phrase with the wanted spelling.
 type Rule struct {
 	heard  *regexp.Regexp
@@ -172,7 +200,9 @@ func ConfigDir() string {
 
 // Transcriber wraps Whisper with the developer prompt and cleanup passes.
 type Transcriber struct {
-	Inner          asr.Transcriber
+	Inner asr.Transcriber
+	// Prompt is Whisper's initial context; PromptFor chooses it.
+	Prompt         string
 	VocabularyPath string
 	Rules          []Rule
 	LLM            *LLM
@@ -182,7 +212,7 @@ type Transcriber struct {
 
 func (t Transcriber) Transcribe(ctx context.Context, request asr.Request) (asr.Result, error) {
 	if request.Prompt == "" {
-		request.Prompt = DeveloperPrompt
+		request.Prompt = t.Prompt
 	}
 	if request.HotwordsPath == "" && t.VocabularyPath != "" {
 		if _, err := os.Stat(t.VocabularyPath); err == nil {
@@ -194,7 +224,7 @@ func (t Transcriber) Transcribe(ctx context.Context, request asr.Request) (asr.R
 		return result, err
 	}
 	result.Text = Clean(result.Text, t.Rules)
-	if t.LLM != nil && result.Text != "" {
+	if t.LLM != nil && result.Text != "" && english(result.Language) {
 		started := time.Now()
 		polished, err := t.tracedPolish(ctx, result.Text)
 		result.Latency += time.Since(started)

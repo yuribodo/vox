@@ -13,18 +13,18 @@ import (
 )
 
 func TestParseWhisperJSONJoinsSegments(t *testing.T) {
-	output := []byte(`{"transcription":[{"text":" First line."},{"text":" Second line."}]}`)
-	got, err := parseWhisperJSON(output)
+	output := []byte(`{"result":{"language":"pt"},"transcription":[{"text":" First line."},{"text":" Second line."}]}`)
+	got, language, err := parseWhisperJSON(output)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "First line. Second line." {
-		t.Fatalf("got %q", got)
+	if got != "First line. Second line." || language != "pt" {
+		t.Fatalf("got %q in %q", got, language)
 	}
 }
 
 func TestParseWhisperJSONAcceptsEmptyTranscription(t *testing.T) {
-	got, err := parseWhisperJSON([]byte(`{"transcription":[]}`))
+	got, _, err := parseWhisperJSON([]byte(`{"transcription":[]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestParseWhisperJSONAcceptsEmptyTranscription(t *testing.T) {
 }
 
 func TestParseWhisperJSONRejectsMissingTranscription(t *testing.T) {
-	if _, err := parseWhisperJSON([]byte(`{"result":{"language":"en"}}`)); err == nil {
+	if _, _, err := parseWhisperJSON([]byte(`{"result":{"language":"en"}}`)); err == nil {
 		t.Fatal("expected error")
 	}
 }
