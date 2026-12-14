@@ -9,6 +9,9 @@ readonly paste_script="${project_root}/scripts/paste-x11.py"
 readonly sources_script="${project_root}/scripts/vox_audio_sources.py"
 readonly history_script="${project_root}/scripts/vox_history.py"
 readonly history_window_script="${project_root}/scripts/vox-history-window.py"
+# shellcheck source=vox-env.sh
+source "${project_root}/scripts/vox-env.sh"
+load_vox_env
 if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
   [[ "$XDG_RUNTIME_DIR" == /* && "$XDG_RUNTIME_DIR" != "/" ]] || {
     printf 'vox: XDG_RUNTIME_DIR must be an absolute, non-root path\n' >&2

@@ -15,9 +15,12 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318  # optional
 vox doctor                                                # shows the result
 ```
 
-For the desktop shortcut, put the variables in the environment Cinnamon starts
-the shortcut with (for example `~/.xsessionrc`), because the shortcut does not
-read your shell profile.
+For the desktop shortcut, put the `VOX_` variables in `~/.config/vox/env`, one
+`NAME=value` per line. The shortcut reads that file on every press, so a change
+applies to the next dictation without logging out. It does not read your shell
+profile, and Cinnamon only picks up session files such as `~/.xprofile` at
+login. `OTEL_*` variables are not read from that file; Vox's default endpoint
+is `http://localhost:4318`.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
