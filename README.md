@@ -491,6 +491,12 @@ notice and keeps using the one-shot binaries.
 | `VOX_TELEMETRY` | off | `otlp` or `console` turns on OpenTelemetry traces; see [Telemetry](docs/telemetry.md) |
 | `VOX_TELEMETRY_CAPTURE_CONTENT` | off | `true` adds transcript text and the destination window to those traces |
 
+The desktop shortcut also reads `VOX_` variables from `~/.config/vox/env`, one
+`NAME=value` per line, on every press: Cinnamon starts shortcuts with the
+environment it had at login, so this is how a setting reaches `Super+V`
+without logging out. The file is parsed, never executed; it must belong to you
+and not be writable by others, and variables already set take precedence.
+
 Vox follows the standard `OTEL_EXPORTER_OTLP_*` variables for where traces go. With `VOX_TELEMETRY` unset, it exports nothing.
 
 ### Languages
@@ -499,8 +505,9 @@ Vox transcribes English by default. Set `VOX_LANGUAGE` to another Whisper
 language code, or to `auto` if you dictate in more than one language:
 
 ```sh
-export VOX_LANGUAGE=auto          # detect the language of each dictation
-export VOX_PROMPT_LANGUAGE=pt     # the language most of your dictations are in
+# ~/.config/vox/env, read by the desktop shortcut on every press
+VOX_LANGUAGE=auto          # detect the language of each dictation
+VOX_PROMPT_LANGUAGE=pt     # the language most of your dictations are in
 ```
 
 Two things follow the language:
