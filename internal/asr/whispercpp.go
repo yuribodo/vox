@@ -141,7 +141,7 @@ func (w *WhisperCPP) Transcribe(ctx context.Context, request Request) (Result, e
 	if err != nil {
 		return Result{}, fmt.Errorf("read whisper.cpp JSON: %w", err)
 	}
-	text, err := parseWhisperJSON(output)
+	text, language, err := parseWhisperJSON(output)
 	if err != nil {
 		return Result{}, fmt.Errorf("parse whisper.cpp JSON: %w", err)
 	}
@@ -156,6 +156,7 @@ func (w *WhisperCPP) Transcribe(ctx context.Context, request Request) (Result, e
 
 	return Result{
 		Text:             text,
+		Language:         language,
 		AudioDuration:    info.Duration,
 		Latency:          latency,
 		ModelLoadLatency: loadLatency,
@@ -185,7 +186,7 @@ func (w *WhisperCPP) transcribeServer(ctx context.Context, url, audioPath, promp
 	}
 	_, _ = part.Write(audio)
 	for key, value := range map[string]string{
-		"prompt": prompt, "language": w.config.Language, "response_format": "json",
+		"prompt": prompt, "language": w.config.Language, "response_format": "verbose_json",
 		"beam_size": "5", "no_timestamps": "true",
 	} {
 		_ = form.WriteField(key, value)
@@ -209,8 +210,9 @@ func (w *WhisperCPP) transcribeServer(ctx context.Context, url, audioPath, promp
 		return Result{}, fmt.Errorf("whisper-server: %w", redactURL(err, url))
 	}
 	var parsed struct {
-		Text  string `json:"text"`
-		Error string `json:"error"`
+		Text     string `json:"text"`
+		Language string `json:"language"`
+		Error    string `json:"error"`
 	}
 	if response.StatusCode != http.StatusOK || json.Unmarshal(data, &parsed) != nil || parsed.Error != "" {
 		return Result{}, fmt.Errorf("whisper-server: status %d: %s", response.StatusCode, tail(string(data), 300))
@@ -218,6 +220,7 @@ func (w *WhisperCPP) transcribeServer(ctx context.Context, url, audioPath, promp
 	latency := time.Since(started)
 	return Result{
 		Text:             SingleLine(parsed.Text),
+		Language:         parsed.Language,
 		AudioDuration:    duration,
 		Latency:          latency,
 		InferenceLatency: latency,
@@ -276,23 +279,26 @@ func readLimitedFile(path string, maximumBytes int64) ([]byte, error) {
 	return data, nil
 }
 
-func parseWhisperJSON(output []byte) (string, error) {
+func parseWhisperJSON(output []byte) (string, string, error) {
 	var result struct {
+		Result struct {
+			Language string `json:"language"`
+		} `json:"result"`
 		Transcription []struct {
 			Text string `json:"text"`
 		} `json:"transcription"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if result.Transcription == nil {
-		return "", errors.New("missing transcription array")
+		return "", "", errors.New("missing transcription array")
 	}
 	var text strings.Builder
 	for _, segment := range result.Transcription {
 		text.WriteString(segment.Text)
 	}
-	return strings.TrimSpace(text.String()), nil
+	return strings.TrimSpace(text.String()), result.Result.Language, nil
 }
 
 func parseWhisperTimings(output string) (time.Duration, time.Duration) {
@@ -362,7 +368,12 @@ func DefaultWhisperCPPConfig(projectRoot string) WhisperCPPConfig {
 			threads = parsed
 		}
 	}
-	return WhisperCPPConfig{Binary: binary, Model: model, VADModel: vadModel, Language: "en", Threads: threads, UseGPU: true}
+	// VOX_LANGUAGE is a Whisper language code such as pt, or auto to detect it.
+	language := strings.ToLower(strings.TrimSpace(os.Getenv("VOX_LANGUAGE")))
+	if language == "" {
+		language = "en"
+	}
+	return WhisperCPPConfig{Binary: binary, Model: model, VADModel: vadModel, Language: language, Threads: threads, UseGPU: true}
 }
 
 func firstExisting(paths ...string) string {
