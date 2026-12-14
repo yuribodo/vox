@@ -26,7 +26,12 @@ changes. Results describe this repository at the version and date above.
 ## Security properties
 
 - Dictation inference is local. Network access occurs only when the user
-  explicitly prepares dependencies or runs the optional fine-tune.
+  explicitly prepares dependencies, runs the optional fine-tune, or opts in to
+  OpenTelemetry export (`VOX_TELEMETRY`) to an endpoint they choose. Exported spans carry no
+  transcript, window title, audio source or error message unless
+  `VOX_TELEMETRY_CAPTURE_CONTENT=true`; values taken from window titles are
+  length-limited and stripped of control characters, and `vox doctor` redacts
+  credentials in the endpoint URL. See [telemetry](telemetry.md).
 - Transcript text is data, never a shell command, and no insertion path sends
   Enter.
 - Runtime state is private, owned by the current user, and rejects a symlinked
@@ -92,13 +97,26 @@ changes. Results describe this repository at the version and date above.
 
 ## Automated scan results
 
-- `govulncheck`: no reachable vulnerabilities found.
+- `govulncheck`: no reachable vulnerabilities found at the audit date, before
+  the OpenTelemetry modules were added. The result for the telemetry change is
+  pending the CI `govulncheck` run on its pull request.
 - Gitleaks: the 46-commit private development history and the public snapshot
   were scanned; no leaks found.
 - Current tracked tree: no recordings, private benchmark manifest, model weights,
   private keys, environment files, tokens, or generated transcript results.
-- Go module graph: standard library only; the application has no third-party Go
-  module dependency at runtime.
+- Go module graph: since the optional telemetry support, the `vox` binary links
+  third-party modules: `go.opentelemetry.io/otel` and its `sdk`, `trace`,
+  `metric`, `log`, `otlptrace`, `otlptracehttp` and `stdouttrace` modules
+  (v1.48.0), `go.opentelemetry.io/auto/sdk`, `go.opentelemetry.io/proto/otlp`,
+  `google.golang.org/protobuf`, `google.golang.org/grpc`,
+  `google.golang.org/genproto/googleapis/api` and `rpc`,
+  `github.com/grpc-ecosystem/grpc-gateway/v2`, `github.com/cenkalti/backoff/v7`,
+  `github.com/cespare/xxhash/v2`, `github.com/go-logr/logr` and `stdr`,
+  `github.com/google/uuid`, and `golang.org/x/net`, `x/sys` and `x/text`. Exact
+  versions are pinned in `go.mod` and verified by `go.sum`; licenses are in
+  [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). They are linked even
+  when telemetry is off, but no exporter is created and no connection is opened
+  unless `VOX_TELEMETRY` is set.
 
 ## Residual risks
 
@@ -171,6 +189,15 @@ changes. Results describe this repository at the version and date above.
     supply-chain risk of PyPI at the time you run it. Only prebuilt wheels are
     accepted, so no package build or setup script runs during the install, and
     the fine-tune helpers take no paths from the command line.
+12. **Content capture sends personal text to the telemetry backend.** With
+    `VOX_TELEMETRY` and `VOX_TELEMETRY_CAPTURE_CONTENT=true`, transcripts (the
+    raw Whisper text and the S1-mini polish input and output), window titles,
+    the destination application, the audio source name and full error messages
+    (which can contain local paths) go to whatever OTLP endpoint
+    is configured, which may be a hosted service outside the machine. Vox does
+    not check where the endpoint is. Keep content capture off for hosted
+    backends, or export to a local OpenTelemetry Collector that deletes those
+    attributes before forwarding.
 
 ## Publication controls
 

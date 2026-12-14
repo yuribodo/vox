@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yuribodo/vox/internal/asr"
+	"github.com/yuribodo/vox/internal/telemetry"
 )
 
 // S1-mini by Superwhisper is trained on this exact system prompt and control
@@ -36,10 +37,10 @@ const (
 )
 
 // guard returns why polished is not a faithful cleanup of text, or "".
-func guard(text, polished string) string {
+func guard(text, polished string) error {
 	in, out := words(text), words(polished)
 	if len(out) < int(minKept*float64(len(in))) {
-		return fmt.Sprintf("model dropped %d of %d words", len(in)-len(out), len(in))
+		return rejection{errDroppedWords, fmt.Sprintf("model dropped %d of %d words", len(in)-len(out), len(in))}
 	}
 	seen := map[string]int{}
 	for _, word := range in {
@@ -55,10 +56,27 @@ func guard(text, polished string) string {
 	}
 	// Two fixed words are always fine: short dictations have little to compare.
 	if novel > 2 && float64(novel) > maxNovel*float64(len(out)) {
-		return fmt.Sprintf("model invented %d of %d words", novel, len(out))
+		return rejection{errInventedWords, fmt.Sprintf("model invented %d of %d words", novel, len(out))}
 	}
-	return ""
+	return nil
 }
+
+// Why a polish was thrown away, for errors.Is: the span's error.type counts
+// them apart.
+var (
+	errDroppedWords  = errors.New("model dropped words")
+	errInventedWords = errors.New("model invented words")
+	errEmptyOutput   = errors.New("model returned nothing")
+)
+
+// rejection keeps the guard's message with its counts and unwraps to its kind.
+type rejection struct {
+	kind   error
+	reason string
+}
+
+func (r rejection) Error() string { return r.reason }
+func (r rejection) Unwrap() error { return r.kind }
 
 // LLM runs a one-shot llama.cpp completion to polish a transcript.
 type LLM struct {
@@ -106,10 +124,10 @@ func (l LLM) Polish(ctx context.Context, text string) (string, error) {
 	// The model may answer on several lines; inserted text must stay on one.
 	polished := asr.SingleLine(strings.TrimSuffix(strings.TrimSpace(output), "[end of text]"))
 	if polished == "" {
-		return "", errors.New("polish: model returned nothing")
+		return "", fmt.Errorf("polish: %w", errEmptyOutput)
 	}
-	if reason := guard(text, polished); reason != "" {
-		return "", fmt.Errorf("polish: rejected, %s", reason)
+	if err := guard(text, polished); err != nil {
+		return "", fmt.Errorf("polish: rejected, %w", err)
 	}
 	return polished, nil
 }
@@ -120,8 +138,11 @@ func (l LLM) complete(ctx context.Context, text string, limit int) (string, erro
 	if l.Server != nil {
 		if output, err := l.serverAttempt(ctx, text, limit); err == nil {
 			return output, nil
-		} else if !errors.Is(err, errNoServer) && l.Warn != nil {
-			l.Warn(fmt.Errorf("polish: llama-server: %w", err))
+		} else if !errors.Is(err, errNoServer) {
+			telemetry.RecordWarmFallback(ctx)
+			if l.Warn != nil {
+				l.Warn(fmt.Errorf("polish: llama-server: %w", err))
+			}
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, l.Timeout)
@@ -154,6 +175,10 @@ func (l LLM) complete(ctx context.Context, text string, limit int) (string, erro
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// Killed by the timeout: say so, so the span counts it as one.
+			return "", fmt.Errorf("polish: llama.cpp stopped: %w", ctxErr)
+		}
 		return "", fmt.Errorf("polish: llama.cpp failed: %w: %s", err, tail(stderr.String(), 600))
 	}
 	return stdout.String(), nil

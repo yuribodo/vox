@@ -103,7 +103,7 @@ func TestGuard(t *testing.T) {
 		{"First check the logs, then restart the worker, then tell me what changed.", "Check logs.", false},
 	}
 	for _, test := range tests {
-		if got := guard(test.in, test.out) == ""; got != test.ok {
+		if got := guard(test.in, test.out) == nil; got != test.ok {
 			t.Errorf("guard(%q, %q) ok = %v, want %v", test.in, test.out, got, test.ok)
 		}
 	}

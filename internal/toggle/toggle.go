@@ -14,9 +14,13 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/yuribodo/vox/internal/asr"
 	voxaudio "github.com/yuribodo/vox/internal/audio"
 	"github.com/yuribodo/vox/internal/record"
+	"github.com/yuribodo/vox/internal/telemetry"
 	voxtmux "github.com/yuribodo/vox/internal/tmux"
 )
 
@@ -27,6 +31,15 @@ type State struct {
 	OutputPath        string    `json:"output_path,omitempty"`
 	AudioPath         string    `json:"audio_path"`
 	StartedAt         time.Time `json:"started_at"`
+	// Trace links the dictation span to the span that started the recording
+	// in an earlier process. It is set only while telemetry is enabled.
+	Trace *TraceLink `json:"trace,omitempty"`
+}
+
+// TraceLink is a W3C trace and span ID pair in lowercase hex.
+type TraceLink struct {
+	TraceID string `json:"trace_id"`
+	SpanID  string `json:"span_id"`
 }
 
 type Toggle struct {
@@ -34,6 +47,9 @@ type Toggle struct {
 	Recorder    record.Recorder
 	Transcriber asr.Transcriber
 	Inserter    voxtmux.Inserter
+	// SpanAttributes are added to the dictation span, for example the
+	// destination application when content capture is on.
+	SpanAttributes []attribute.KeyValue
 }
 
 func DefaultStateDir() string {
@@ -59,7 +75,7 @@ func (t Toggle) RunToFile(ctx context.Context, outputPath string) (string, error
 
 // Cancel stops and discards the active recording without transcribing or
 // changing its destination. It is used when the desktop switches microphone.
-func (t Toggle) Cancel(ctx context.Context) error {
+func (t Toggle) Cancel(ctx context.Context) (err error) {
 	if t.StateDir == "" {
 		t.StateDir = DefaultStateDir()
 	}
@@ -71,6 +87,15 @@ func (t Toggle) Cancel(ctx context.Context) error {
 		}
 		return err
 	}
+	ctx, span := t.startDictationSpan(ctx, state)
+	defer func() {
+		if err != nil {
+			telemetry.Fail(ctx, span, "cancel_failed", err)
+		} else {
+			span.SetAttributes(attribute.String(telemetry.AttrDictationOutcome, "cancelled"))
+		}
+		span.End()
+	}()
 	if err := stopRecorder(ctx, state); err != nil {
 		return err
 	}
@@ -97,7 +122,7 @@ func (t Toggle) run(ctx context.Context, destination State) (string, error) {
 				return "", statErr
 			}
 		}
-		return t.start(statePath, destination)
+		return t.start(ctx, statePath, destination)
 	}
 	if err != nil {
 		return "", err
@@ -108,7 +133,13 @@ func (t Toggle) run(ctx context.Context, destination State) (string, error) {
 	return t.stop(ctx, statePath, state)
 }
 
-func (t Toggle) start(statePath string, destination State) (string, error) {
+func (t Toggle) start(ctx context.Context, statePath string, destination State) (_ string, err error) {
+	ctx, span := telemetry.Tracer().Start(ctx, "vox.recording.start",
+		trace.WithAttributes(attribute.String(telemetry.AttrDestinationKind, destinationKind(destination))))
+	defer func() {
+		telemetry.Fail(ctx, span, "recording_start_failed", err)
+		span.End()
+	}()
 	if err := EnsurePrivateDir(filepath.Dir(statePath)); err != nil {
 		return "", err
 	}
@@ -165,6 +196,9 @@ func (t Toggle) start(statePath string, destination State) (string, error) {
 	state.ProcessStartTicks = startTicks
 	state.AudioPath = audioPath
 	state.StartedAt = time.Now().UTC()
+	if spanContext := span.SpanContext(); spanContext.IsValid() {
+		state.Trace = &TraceLink{TraceID: spanContext.TraceID().String(), SpanID: spanContext.SpanID().String()}
+	}
 	if err := json.NewEncoder(stateFile).Encode(state); err != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
 		return "", err
@@ -177,28 +211,60 @@ func (t Toggle) start(statePath string, destination State) (string, error) {
 	return "recording", nil
 }
 
-func (t Toggle) stop(ctx context.Context, statePath string, state State) (string, error) {
+func (t Toggle) stop(ctx context.Context, statePath string, state State) (outcome string, err error) {
+	// One span covers the whole dictation, from the first shortcut press
+	// (state.StartedAt) to the transcript reaching its destination.
+	ctx, span := t.startDictationSpan(ctx, state)
+	errorType := "dictation_failed"
+	defer func() {
+		if err != nil {
+			telemetry.Fail(ctx, span, errorType, err)
+			outcome = ""
+		} else {
+			span.SetAttributes(attribute.String(telemetry.AttrDictationOutcome, outcome))
+		}
+		span.End()
+	}()
+
+	_, recording := telemetry.Tracer().Start(ctx, "vox.recording", trace.WithTimestamp(state.StartedAt))
 	if err := stopRecorder(ctx, state); err != nil {
+		telemetry.Fail(ctx, recording, "recording_stop_failed", err)
+		recording.End()
+		errorType = "recording_stop_failed"
 		return "", err
 	}
-	if _, err := voxaudio.InspectWAV(state.AudioPath); err != nil {
+	info, err := voxaudio.InspectWAV(state.AudioPath)
+	if err != nil {
+		telemetry.Fail(ctx, recording, "recording_unusable", err)
+		recording.End()
+		errorType = "recording_unusable"
 		_ = os.Remove(statePath)
 		return "", fmt.Errorf("recording is not usable (kept at %s): %w", state.AudioPath, err)
 	}
+	recording.SetAttributes(attribute.Float64(telemetry.AttrAudioDurationMS, float64(info.Duration.Microseconds())/1000))
+	recording.End()
+
 	if t.Transcriber == nil {
 		return "", errors.New("transcriber is not configured")
 	}
 	result, err := t.Transcriber.Transcribe(ctx, asr.Request{AudioPath: state.AudioPath})
 	if err != nil {
+		errorType = "transcription_failed"
 		_ = os.Remove(statePath)
 		return "", fmt.Errorf("transcription failed; audio kept at %s: %w", state.AudioPath, err)
 	}
 	if result.Text == "" {
+		errorType = "transcription_empty"
 		_ = os.Remove(statePath)
 		return "", fmt.Errorf("transcription was empty; destination was not changed; audio kept at %s", state.AudioPath)
 	}
 	if state.OutputPath != "" {
-		if err := writeTranscript(state.OutputPath, result.Text); err != nil {
+		_, write := telemetry.Tracer().Start(ctx, "vox.output.write")
+		err := writeTranscript(state.OutputPath, result.Text)
+		telemetry.Fail(ctx, write, "write_failed", err)
+		write.End()
+		if err != nil {
+			errorType = "write_failed"
 			_ = os.Remove(statePath)
 			return "", fmt.Errorf("write transcript failed; audio kept at %s: %w", state.AudioPath, err)
 		}
@@ -206,7 +272,12 @@ func (t Toggle) stop(ctx context.Context, statePath string, state State) (string
 		if state.Target == "" {
 			return "", errors.New("recording state has no destination")
 		}
-		if err := t.Inserter.Insert(ctx, state.Target, result.Text); err != nil {
+		insertCtx, insert := telemetry.Tracer().Start(ctx, "vox.insert.tmux")
+		err := t.Inserter.Insert(insertCtx, state.Target, result.Text)
+		telemetry.Fail(ctx, insert, "insert_failed", err)
+		insert.End()
+		if err != nil {
+			errorType = "insert_failed"
 			_ = os.Remove(statePath)
 			return "", fmt.Errorf("insertion failed; audio kept at %s: %w", state.AudioPath, err)
 		}
@@ -217,6 +288,47 @@ func (t Toggle) stop(ctx context.Context, statePath string, state State) (string
 		return "written", nil
 	}
 	return "inserted", nil
+}
+
+// startDictationSpan starts the span that a stop or cancel reports for the
+// recording in state. It begins when recording began and links to the span of
+// the process that started it.
+func (t Toggle) startDictationSpan(ctx context.Context, state State) (context.Context, trace.Span) {
+	options := []trace.SpanStartOption{
+		trace.WithTimestamp(state.StartedAt),
+		trace.WithAttributes(attribute.String(telemetry.AttrDestinationKind, destinationKind(state))),
+		trace.WithAttributes(t.SpanAttributes...),
+	}
+	if link, ok := state.Trace.spanContext(); ok {
+		options = append(options, trace.WithLinks(trace.Link{SpanContext: link}))
+	}
+	if telemetry.CaptureContent(ctx) && t.Recorder.Target != "" {
+		options = append(options, trace.WithAttributes(attribute.String(telemetry.AttrAudioSource, telemetry.Label(t.Recorder.Target))))
+	}
+	return telemetry.Tracer().Start(ctx, "vox.dictation", options...)
+}
+
+func (l *TraceLink) spanContext() (trace.SpanContext, bool) {
+	if l == nil {
+		return trace.SpanContext{}, false
+	}
+	traceID, err := trace.TraceIDFromHex(l.TraceID)
+	if err != nil {
+		return trace.SpanContext{}, false
+	}
+	spanID, err := trace.SpanIDFromHex(l.SpanID)
+	if err != nil {
+		return trace.SpanContext{}, false
+	}
+	spanContext := trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: spanID, Remote: true})
+	return spanContext, spanContext.IsValid()
+}
+
+func destinationKind(state State) string {
+	if state.OutputPath != "" {
+		return "file"
+	}
+	return "tmux"
 }
 
 func stopRecorder(ctx context.Context, state State) error {

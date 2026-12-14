@@ -148,6 +148,9 @@ func assertDoctorExecutableCheck(t *testing.T, check doctorCheck, tc doctorExecu
 	if check.Name == "CUDA user-space libraries" && (check.Required || check.Status != tc.cudaStatus) {
 		t.Fatalf("CUDA cache must be advisory: %+v", check)
 	}
+	if check.Name == "telemetry" && check.Required {
+		t.Fatalf("telemetry must be advisory: %+v", check)
+	}
 }
 
 func runDoctorExecutableCase(t *testing.T, binary, fixture string, tc doctorExecutableCase) {
@@ -166,7 +169,7 @@ func runDoctorExecutableCase(t *testing.T, binary, fixture string, tc doctorExec
 	if err := json.Unmarshal(stdout.Bytes(), &checks); err != nil {
 		t.Fatalf("JSON: %v: %s", err, stdout.String())
 	}
-	if len(checks) != 7 {
+	if len(checks) != 8 {
 		t.Fatalf("incomplete report: %v", checks)
 	}
 	if tc.wantFailure && !strings.Contains(stderr.String(), "required checks failed") {

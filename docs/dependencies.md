@@ -67,3 +67,15 @@ Sources:
 - https://github.com/ggml-org/whisper.cpp#nvidia-gpu-support
 - https://huggingface.co/ggerganov/whisper.cpp
 - https://cmake.org/download/
+
+## Go modules
+
+Before telemetry support, Vox had no Go module dependencies. The optional
+OpenTelemetry tracing now pins the official OpenTelemetry Go SDK v1.48.0 and
+the modules it needs in `go.mod`, with checksums in `go.sum`. These releases
+need Go 1.26, which `go.mod` already requires. The full list and licenses are in
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md#go-modules-compiled-into-vox).
+CI runs `govulncheck` over them. The `toolchain go1.26.12` line in `go.mod`
+makes CI build with a Go release whose standard library has the published
+`net/http`, `crypto/tls` and `crypto/x509` fixes; Go 1.26.0 itself fails that
+scan. Raise it when a newer 1.26 patch release ships.
