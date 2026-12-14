@@ -59,7 +59,7 @@ var (
 	sentenceFiller = regexp.MustCompile(`(?i)(^|[.!?]\s+)(?:uh+|um+|uhm+|erm)\b[,.]?\s*(\p{Ll})`)
 	filler         = regexp.MustCompile(`(?i)\s*\b(?:uh+|um+|uhm+|erm)\b[,.]?`)
 	// The second branch keeps punctuation that starts a sentence (".env") or stands alone.
-	sentence       = regexp.MustCompile(`[.!?]*[^.!?]+[.!?]*\s*|[.!?]+\s*`)
+	sentence = regexp.MustCompile(`[.!?]*[^.!?]+[.!?]*\s*|[.!?]+\s*`)
 )
 
 // Clean removes fillers and Whisper repetition loops, applies rules, and

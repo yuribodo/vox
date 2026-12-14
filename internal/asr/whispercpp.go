@@ -32,6 +32,8 @@ type WhisperCPPConfig struct {
 	Server func(context.Context) string
 	// Warn receives server failures before falling back to the CLI.
 	Warn func(error)
+	// BeforeCLI runs before the one-shot CLI, to free the GPU it needs.
+	BeforeCLI func(context.Context)
 }
 
 type WhisperCPP struct {
@@ -85,6 +87,9 @@ func (w *WhisperCPP) Transcribe(ctx context.Context, request Request) (Result, e
 				w.config.Warn(err)
 			}
 		}
+	}
+	if w.config.BeforeCLI != nil {
+		w.config.BeforeCLI(ctx)
 	}
 
 	// whisper.cpp creates its JSON output itself. Keep it inside a private

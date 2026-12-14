@@ -3,6 +3,7 @@ package warm
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -24,6 +25,47 @@ func holdLock(t *testing.T, dir string) {
 	t.Cleanup(func() { lock.Close() })
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestHelperSupervisor is a stand-in supervisor process: it holds warm.lock
+// until it is killed. It runs only when started by TestStopEndsSupervisor.
+func TestHelperSupervisor(t *testing.T) {
+	dir := os.Getenv("VOX_TEST_SUPERVISOR_DIR")
+	if dir == "" {
+		t.Skip("helper process")
+	}
+	lock, err := os.OpenFile(lockPath(dir), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil || syscall.Flock(int(lock.Fd()), syscall.LOCK_EX) != nil {
+		os.Exit(1)
+	}
+	_ = writeState(dir, State{PID: os.Getpid(), Ready: true, Port: 1, Token: testToken})
+	time.Sleep(time.Minute)
+	os.Exit(0)
+}
+
+func TestStopEndsSupervisor(t *testing.T) {
+	dir := t.TempDir()
+	Stop(context.Background(), dir, time.Second) // nothing running: a no-op
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperSupervisor$")
+	cmd.Env = append(os.Environ(), "VOX_TEST_SUPERVISOR_DIR="+dir)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-exited })
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, ok := read(dir); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("helper supervisor did not start")
+		}
+	}
+	Stop(context.Background(), dir, 5*time.Second)
+	if alive(dir) {
+		t.Fatal("Stop must wait until the supervisor has exited")
 	}
 }
 

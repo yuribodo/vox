@@ -1,7 +1,9 @@
 # Architecture and safety invariants
 
 Vox is a process-per-dictation application composed from a Go CLI and small
-desktop integration scripts.
+desktop integration scripts. The one exception is the optional warm
+supervisor (`vox warm`), which keeps whisper-server and llama-server loaded
+between dictations and exits after 10 idle minutes.
 
 ## Design goals
 
@@ -298,7 +300,8 @@ a separate safety decision and explicit user confirmation design.
 
 - X11 window activation and synthetic paste are not portable to Wayland.
 - Cinnamon GSettings paths make shortcut installation desktop-specific.
-- Process-per-dictation inference pays model startup cost after every recording.
+- Without warm models, inference pays model startup cost after every recording;
+  with them, about 1.9 GiB of VRAM stays in use until the idle timeout.
 - The desktop controller is a shell composition layer rather than a daemon.
 - Clipboard snapshot restoration currently covers prior text and images.
 - X11 clients and clipboard managers in the same session remain outside Vox's

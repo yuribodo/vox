@@ -170,7 +170,8 @@ Recording continues after you release the keys. After the shortcuts are
 installed, `Ctrl+Alt+Space` provides the same start/stop behavior if another
 application intercepts `Super+V`. The installer refuses conflicting custom
 keybindings; resolve those conflicts before installing. Vox does not need a
-background daemon or login service.
+login service; the only background process is the optional warm supervisor
+described below, which exits after 10 idle minutes.
 
 ### Remove the desktop shortcuts
 
@@ -463,7 +464,8 @@ so other users of the same machine can read it unless `/proc` is mounted with
 `hidepid=2`, and could then transcribe with or swap your loaded model: on a
 shared multi-user machine, set `VOX_WARM=0` (see residual risk 8 in
 [the security audit](docs/security-audit.md)). If a server is unavailable,
-Vox runs the one-shot binaries as before. If llama-server fails to load, whisper-server stays warm
+Vox stops the warm servers first and then runs the one-shot binaries: on a
+4 GiB GPU the one-shot Whisper does not fit beside them. If llama-server fails to load, whisper-server stays warm
 and polish runs one-shot. If the warm servers fail, the reason is appended to
 `warm.log` in the runtime directory, and Vox uses the one-shot binaries for
 the next 10 minutes instead of retrying on every dictation (delete
@@ -507,17 +509,18 @@ The sanitized evidence is in
 
 ## Performance and resource impact
 
-Vox has no daemon or resident model. Cinnamon stores the shortcut, but the
-recorder, Flow Bar, controller, and Whisper process exist only for an active
-dictation. An idle check on the target notebook found no Vox, whisper.cpp,
-PipeWire recorder, or overlay process.
+Cinnamon stores the shortcut, but the recorder, Flow Bar and controller exist
+only for an active dictation. With warm models on (the default when
+whisper-server is built), `vox warm`, `whisper-server` and `llama-server` stay
+loaded for 10 idle minutes after the last dictation and hold about 1.9 GiB of
+VRAM; after that, or with `VOX_WARM=0`, nothing stays resident.
 
 Measured on the target Ryzen 7 5800H / RTX 3050 Laptop GPU / 15.5 GiB RAM
 notebook:
 
 | Measurement | Result |
 | --- | ---: |
-| Idle Vox CPU/RAM/VRAM | No resident process |
+| Idle Vox CPU/RAM/VRAM | Nothing resident; ~1.9 GiB VRAM for 10 minutes after a dictation with warm models |
 | Active model file on disk | ~834 MiB |
 | Isolated 20-second inference peak RSS | ~504 MiB |
 | Isolated 20-second inference peak process VRAM | 1,230 MiB |
@@ -549,7 +552,7 @@ method, limits, and practical guidance.
 - The whisper.cpp build script targets NVIDIA compute capability 8.6 and
   explicitly uses GCC/G++ 15.
 - Inference is record-then-transcribe, not streaming partial transcription.
-- The model starts for every completed dictation; there is no persistent daemon.
+- Without warm models (`VOX_WARM=0` or no whisper-server), the model starts for every completed dictation.
 - There is no settings window, dictionary UI, or autostart service.
 - Clipboard restoration covers prior text and image content.
 

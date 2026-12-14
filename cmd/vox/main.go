@@ -401,10 +401,13 @@ func cancelCommand(ctx context.Context, args []string) error {
 // replacements, and the local LLM polish when its runtime is installed.
 func newTranscriber(root string) (asr.Transcriber, error) {
 	warn := func(err error) { fmt.Fprintf(os.Stderr, "vox: %v; falling back\n", err) }
-	whisperServer, llmServer := warmServers(toggle.DefaultStateDir())
+	stateDir := toggle.DefaultStateDir()
+	whisperServer, llmServer := warmServers(stateDir)
 	whisperConfig := asr.DefaultWhisperCPPConfig(root)
 	whisperConfig.Warn = warn
 	whisperConfig.Server = whisperServer
+	// Also with VOX_WARM=0: servers started earlier would leave the CLI out of VRAM.
+	whisperConfig.BeforeCLI = func(ctx context.Context) { warm.Stop(ctx, stateDir, 10*time.Second) }
 	whisper, err := asr.NewWhisperCPP(whisperConfig)
 	if err != nil {
 		return nil, err
