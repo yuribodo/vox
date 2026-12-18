@@ -88,7 +88,7 @@ export function SettingsScreen({ go }: { go: (r: Route) => void }) {
         <Row label="Keep the model loaded" hint={s.settings.keepWarm ? "First words come out faster. Unloads after 10 idle minutes to free GPU memory." : "Loads on each press: the first take is slower, the GPU stays free."}>
           <Switch checked={s.settings.keepWarm} onChange={set("keepWarm")} label="Keep the model loaded" />
         </Row>
-        <Row label="Clean up with S1-mini" hint="A small local model fixes punctuation and casing after Whisper. Adds a moment per take; VOX_POLISH=0 turns it off.">
+        <Row label="Clean up with S1-mini" hint="A small local model fixes punctuation and casing after Whisper, for English takes only. Adds a moment per take; VOX_POLISH=0 turns it off.">
           <Switch checked={s.settings.rewrite} onChange={set("rewrite")} label="Clean up with S1-mini" />
         </Row>
       </Section>

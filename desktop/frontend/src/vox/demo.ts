@@ -64,7 +64,6 @@ class DemoVox {
   private snap: VoxSnapshot = {
     state: "idle",
     startedAt: Date.now(),
-   
     micId: "yeti",
     mics: [
       { id: "yeti", name: "Blue Yeti" },
