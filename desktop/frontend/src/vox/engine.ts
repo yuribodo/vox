@@ -1,4 +1,5 @@
 import type { Script } from "./demo.ts"
+import { hear, type Heard } from "./text.ts"
 import type { DictationState, Mic, Replacement, Settings, Transcript, VoxSnapshot } from "./types.ts"
 
 // The real engine: the same API as demo.ts on top of the Go bridge (desktop/bridge) bound in the Wails app.
@@ -45,6 +46,7 @@ export class EngineVox {
   }
   private listeners = new Set<() => void>()
   private micLevel = 0
+  private heard: Heard = { done: [], tail: [] }
   private engineHistory: Transcript[] = []
   /** Deleted here but not yet in the engine (Undo is still possible), or practice takes on their way out. */
   private hidden = new Set<string>()
@@ -115,10 +117,12 @@ export class EngineVox {
     this.set({ vocabulary: (d.vocabulary ?? []).toReversed(), replacements: (d.replacements ?? []).toReversed() })
   }
 
-  /** The partial covers the last ~15 s of the take, all of it on screen. */
+  /** Each partial re-reads the last ~15 s; words settle once two passes agree, so they stop changing on screen. */
   private onLive(text: string) {
-    const words = text.split(/\s+/).filter(Boolean).length
-    this.set({ live: words ? { segments: [{ k: "keep", t: text }], shown: words } : undefined })
+    // "" comes between takes (bridge readLive): the next take starts from nothing.
+    this.heard = text ? hear(this.heard, text) : { done: [], tail: [] }
+    const words = [...this.heard.done, ...this.heard.tail]
+    this.set({ live: words.length ? { segments: [{ k: "keep", t: words.join(" ") }], shown: words.length, settled: this.heard.done.length } : undefined })
   }
 
   private onConfig(c: Record<string, string>) {
@@ -133,6 +137,8 @@ export class EngineVox {
   /** Pastes where the user was before the app, except setup's practice, which pastes into its own text area. */
   toggle = () => this.act("Toggle", this.practiceKnown !== null)
   cancel = () => this.act("Cancel")
+  /** The overlay window takes the card's height (overlay.go fit). */
+  fitOverlay = (height: number) => this.act("FitOverlay", Math.ceil(height))
   /** Into the window the user was in before the app, which hides first, like toggle. */
   pasteAgain = (id: string) => this.act("PasteAgain", id)
   setMic = (micId: string) => this.act("SetMic", micId)

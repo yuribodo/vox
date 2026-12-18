@@ -9,16 +9,16 @@ function spoken(segments: Segment[]): Token[] {
 }
 
 /**
- * What you are saying, as Whisper hears it. Words land as you speak; the last two stay faint because a
- * partial pass can still change them. On `resolved` the same line turns into what gets pasted:
+ * What you are saying, as Whisper hears it. Words land as you speak; words a partial pass can still
+ * change stay faint (`settled` counts the ones that can't; without it, the last two). On `resolved` the same line turns into what gets pasted:
  * fillers are struck and fold away, dictionary fixes swap in under the highlighter.
  */
-export function LiveText({ segments, shown, resolved, lines = 2, className }: { segments: Segment[]; shown: number; resolved: boolean; lines?: number; className?: string }) {
+export function LiveText({ segments, shown, settled, resolved, lines = 2, className }: { segments: Segment[]; shown: number; settled?: number; resolved: boolean; lines?: number; className?: string }) {
   const reduce = useReducedMotion()
   const tokens = spoken(segments)
   let words = 0
   const visible = tokens.filter((t) => (t.word ? ++words <= shown : words < shown))
-  const tentative = Math.max(0, shown - 2)
+  const tentative = settled ?? Math.max(0, shown - 2)
   let n = 0
 
   return (

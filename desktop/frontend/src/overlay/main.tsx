@@ -1,5 +1,5 @@
 import { botAvatarTypes } from "bot-avatars"
-import { StrictMode, useEffect, useState } from "react"
+import { StrictMode, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import "@/index.css"
 import { DitherBot, DitherFace } from "@/components/dither"
@@ -111,10 +111,19 @@ function Bots() {
 
 function Bare() {
   useDemoKeys()
+  const ref = useRef<HTMLDivElement>(null)
+  // The window follows the card's height (overlay.go fit): WebKitGTK leaves whatever the card stops covering on screen.
+  useEffect(() => {
+    const card = ref.current!
+    const fit = new ResizeObserver(() => card.offsetHeight > 0 && vox.fitOverlay(card.offsetHeight))
+    fit.observe(card)
+    return () => fit.disconnect()
+  }, [])
   return (
-    // pb-12 and the window's side room (overlay.go) leave space for the card's drop-shadow, so the window edge never cuts it.
-    <div className="flex min-h-full items-end justify-center pb-12">
-      <Overlay variant={only ?? "bot"} />
+    <div className="flex min-h-full items-end justify-center">
+      <div ref={ref}>
+        <Overlay variant={only ?? "bot"} />
+      </div>
     </div>
   )
 }

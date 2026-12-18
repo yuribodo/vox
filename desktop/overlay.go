@@ -33,21 +33,30 @@ import (
 )
 
 const (
-	overlayWidth  = 520 // the 440 px card plus 40 px each side for its shadow
-	overlayHeight = 320
-	overlayMargin = 0 // the page already keeps the card 48 px above the window's bottom
-	// Hiding waits for the card's exit animation (src/overlay/overlay.tsx).
-	overlayExit = 700 * time.Millisecond
+	overlayWidth  = 520 // the 440 px card plus 40 px each side
+	overlayHeight = 320 // the most the card may take; the window fits the card (fit)
+	overlayMargin = 48  // between the window and the bottom of the work area
+	overlayFirst  = 124 // the listening card, until the page measures it
+	// In the app the card leaves without an exit animation (src/overlay/overlay.tsx); a
+	// short wait still lets a take that starts right away keep the window up.
+	overlayExit = 150 * time.Millisecond
 )
 
 // overlay shows the overlay window while a dictation is under way and
 // hides it once the state is idle again.
+//
+// The window is always the card's size (fit): WebKitGTK never clears what
+// becomes transparent in it, so a card that shrank or changed left the old
+// one on screen around the new one.
 type overlay struct {
-	show, hide func()
-	exit       time.Duration
+	show   func(height int)
+	resize func(height int)
+	hide   func()
+	exit   time.Duration
 
 	mu     sync.Mutex
 	hiding *time.Timer
+	height int
 }
 
 func newOverlay(app *application.App) *overlay {
@@ -59,13 +68,19 @@ func newOverlay(app *application.App) *overlay {
 		Height:                     overlayHeight,
 		Frameless:                  true,
 		AlwaysOnTop:                true,
-		DisableResize:              true,
 		Hidden:                     true,
 		BackgroundType:             application.BackgroundTypeTransparent,
 		DefaultContextMenuDisabled: true,
 	})
 	passive := false
-	show := func() {
+	place := func(height int) {
+		if s := app.Screen.GetPrimary(); s != nil {
+			a := s.WorkArea
+			w.SetSize(overlayWidth, height)
+			w.SetPosition(a.X+(a.Width-overlayWidth)/2, a.Y+a.Height-height-overlayMargin)
+		}
+	}
+	show := func(height int) {
 		if !passive {
 			application.InvokeSync(func() {
 				if p := w.NativeWindow(); p != nil {
@@ -77,13 +92,21 @@ func newOverlay(app *application.App) *overlay {
 				return // not realized yet; shown unguarded it could take focus from the destination
 			}
 		}
-		if s := app.Screen.GetPrimary(); s != nil {
-			a := s.WorkArea
-			w.SetPosition(a.X+(a.Width-overlayWidth)/2, a.Y+a.Height-overlayHeight-overlayMargin)
-		}
+		place(height)
 		w.Show()
 	}
-	return &overlay{show: show, hide: func() { w.Hide() }, exit: overlayExit}
+	return &overlay{show: show, resize: place, hide: func() { w.Hide() }, exit: overlayExit, height: overlayFirst}
+}
+
+// fit sizes the window to the card, as the page measured it.
+func (o *overlay) fit(height int) {
+	height = min(max(height, 1), overlayHeight)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if height != o.height {
+		o.height = height
+		o.resize(height)
+	}
 }
 
 func (o *overlay) update(state bridge.State) {
@@ -94,7 +117,7 @@ func (o *overlay) update(state bridge.State) {
 		o.hiding = nil
 	}
 	if state != bridge.Idle {
-		o.show()
+		o.show(o.height)
 		return
 	}
 	var t *time.Timer

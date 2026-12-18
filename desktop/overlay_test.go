@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ import (
 
 func TestOverlayHidesAfterExitUnlessADictationStarts(t *testing.T) {
 	var shown, hidden atomic.Int32
-	o := &overlay{show: func() { shown.Add(1) }, hide: func() { hidden.Add(1) }, exit: 20 * time.Millisecond}
+	o := &overlay{show: func(int) { shown.Add(1) }, hide: func() { hidden.Add(1) }, exit: 20 * time.Millisecond}
 
 	o.update(bridge.Listening)
 	o.update(bridge.Idle)
@@ -26,6 +27,18 @@ func TestOverlayHidesAfterExitUnlessADictationStarts(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	if hidden.Load() != 1 {
 		t.Fatalf("hidden %d; want 1", hidden.Load())
+	}
+}
+
+func TestOverlayFitsTheCard(t *testing.T) {
+	var sizes []int
+	o := &overlay{show: func(h int) { sizes = append(sizes, -h) }, resize: func(h int) { sizes = append(sizes, h) }, hide: func() {}, height: overlayFirst}
+	o.fit(200)
+	o.fit(200) // unchanged: no resize
+	o.fit(5000)
+	o.update(bridge.Listening)
+	if want := []int{200, overlayHeight, -overlayHeight}; fmt.Sprint(sizes) != fmt.Sprint(want) {
+		t.Fatalf("sizes %v, want %v", sizes, want)
 	}
 }
 

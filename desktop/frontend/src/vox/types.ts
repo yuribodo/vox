@@ -46,8 +46,9 @@ export type VoxSnapshot = {
   last?: Transcript
   /** While listening: what Whisper has heard so far. `segments` are as spoken; only the first `shown` words are on screen.
    *  The daemon fills it from the warm supervisor's desktop-partial.json (`{started_at, text}`, last ~15 s of audio):
-   *  `{ segments: [{ k: "keep", t: text }], shown: <word count> }`, ignoring a file whose started_at is not this take's.
+   *  `{ segments: [{ k: "keep", t: text }], shown: <word count>, settled: <words two passes agreed on> }` (text.ts hear),
+   *  ignoring a file whose started_at is not this take's.
    *  The demo knows the final segments up front and reveals them word by word instead. */
-  live?: { segments: Segment[]; shown: number }
+  live?: { segments: Segment[]; shown: number; settled?: number }
   engine: { model: string; device: string; warm: boolean }
 }

@@ -32,6 +32,7 @@ var icon []byte
 type App struct {
 	b   *bridge.Bridge
 	win *application.WebviewWindow // the main window
+	ov  *overlay
 }
 
 func (a *App) Snapshot() bridge.Snapshot { return a.b.Snapshot() }
@@ -61,6 +62,10 @@ func (a *App) PasteAgain(id string) error {
 	}
 	return err
 }
+
+// FitOverlay sizes the overlay window to its card (src/overlay/main.tsx).
+func (a *App) FitOverlay(height int) { a.ov.fit(height) }
+
 func (a *App) Cancel() error                                      { return a.b.Cancel() }
 func (a *App) SetMic(id string) error                             { return a.b.SetMic(id) }
 func (a *App) DeleteHistory(ctx context.Context, id string) error { return a.b.DeleteHistory(ctx, id) }
@@ -129,6 +134,7 @@ func main() {
 	})
 
 	ov := newOverlay(app)
+	api.ov = ov
 	esc := &escGrab{}
 	escPressed = func() {
 		if err := b.Cancel(); err != nil {
