@@ -127,6 +127,12 @@ func main() {
 
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		ov.update(b.Snapshot().State) // Run emits only changes
+		// Tells the controller to leave the Flow Bar to this overlay (VOX_UI=app).
+		go func() {
+			if err := b.Announce(); err != nil {
+				log.Printf("vox-desktop: the Flow Bar stays on: %v", err)
+			}
+		}()
 		go b.Run(app.Context(), func(e bridge.Event) {
 			app.Event.Emit(e.Name, e.Data)
 			if e.Name == bridge.EventState {

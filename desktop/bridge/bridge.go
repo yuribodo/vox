@@ -124,6 +124,8 @@ type Bridge struct {
 
 	envStamp, historyStamp, sourceStamp, vocabularyStamp, replacementsStamp stamp
 
+	appLock *os.File // kept open: closing it releases the lock
+
 	// The process owning the active X11 window: 0 if the window names none,
 	// -1 if no window is active.
 	activeWindowPID func() int
@@ -135,6 +137,39 @@ func New(scriptsDir string) *Bridge {
 	b := &Bridge{scripts: scriptsDir, runtimeDir: runtimeDir(), now: time.Now, activeWindowPID: activeWindowPID}
 	b.poll(context.Background(), func(Event) {}) // the first poll only fills the snapshot; nobody listens yet
 	return b
+}
+
+// AppLock is held by the running app. With VOX_UI=app the controller skips
+// the GTK Flow Bar only while this lock is taken, so a crashed or closed app
+// never leaves a dictation without feedback.
+const AppLock = "desktop-app.lock"
+
+// Announce takes AppLock for the life of the process. It blocks while another
+// holder (the controller's brief check, or another app) has it.
+func (b *Bridge) Announce() error {
+	if err := os.MkdirAll(b.runtimeDir, 0o700); err != nil {
+		return err
+	}
+	// The same checks the controller makes before it trusts the directory.
+	info, err := os.Lstat(b.runtimeDir)
+	if err != nil {
+		return err
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || !info.IsDir() || int(st.Uid) != os.Getuid() {
+		return errors.New("runtime path is not a directory of the current user")
+	}
+	f, err := os.OpenFile(filepath.Join(b.runtimeDir, AppLock), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return err
+	}
+	b.mu.Lock()
+	b.appLock = f
+	b.mu.Unlock()
+	return nil
 }
 
 func (b *Bridge) Snapshot() Snapshot {

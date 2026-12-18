@@ -34,6 +34,45 @@ def is_managed_command(existing: str, command: Path, arguments: str) -> bool:
     return existing in (shortcut_command(command, arguments), str(command) + arguments)
 
 
+def autostart_file() -> Path:
+    config = os.environ.get("XDG_CONFIG_HOME", "")
+    # A relative XDG_CONFIG_HOME is ignored, per the XDG spec.
+    base = Path(config) if os.path.isabs(config) else Path.home() / ".config"
+    return base / "autostart" / "vox-desktop.desktop"
+
+
+def desktop_exec(command: Path) -> str:
+    # Desktop Entry Exec quoting, then the escaping every string value gets.
+    path = str(command)
+    if any(ord(char) < 0x20 or char == "\x7f" for char in path):
+        raise RuntimeError(f"caminho com caracteres de controle: {path!r}")
+    quoted = '"' + "".join("\\" + c if c in '"`$\\' else c for c in path) + '"'
+    return quoted.replace("\\", "\\\\").replace("%", "%%")
+
+
+def install_autostart(app: Path) -> None:
+    target = autostart_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.tmp")
+    temporary.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Vox\n"
+        "Comment=Private, local dictation\n"
+        f"Exec={desktop_exec(app)}\n"
+        "Terminal=false\n"
+    )
+    os.replace(temporary, target)
+    print(f"Vox desktop inicia com a sessão: {target}")
+
+
+def remove_autostart() -> None:
+    target = autostart_file()
+    if target.exists() or target.is_symlink():
+        target.unlink()
+        print(f"Início automático do Vox desktop removido: {target}")
+
+
 def custom_settings(shortcut_id: str) -> Gio.Settings:
     path = f"/org/cinnamon/desktop/keybindings/custom-keybindings/{shortcut_id}/"
     return Gio.Settings.new_with_path(CUSTOM_SCHEMA, path)
@@ -104,12 +143,16 @@ def remove() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Instala o atalho global do Vox no Cinnamon")
     parser.add_argument("--remove", action="store_true", help="remove o atalho instalado")
+    parser.add_argument(
+        "--autostart", action="store_true", help="também inicia o app vox-desktop com a sessão"
+    )
     args = parser.parse_args()
 
     try:
         ensure_cinnamon_schemas()
         if args.remove:
             remove()
+            remove_autostart()
             return 0
 
         project_root = Path(__file__).resolve().parent.parent
@@ -118,7 +161,12 @@ def main() -> int:
             raise RuntimeError("esta instalação automática requer uma sessão Cinnamon")
         if not command.is_file() or not os.access(command, os.X_OK):
             raise RuntimeError(f"controlador ausente ou sem permissão de execução: {command}")
+        app = project_root / "vox-desktop"
+        if args.autostart and (not app.is_file() or not os.access(app, os.X_OK)):
+            raise RuntimeError(f"app ausente, compile com make desktop: {app}")
         install(command)
+        if args.autostart:
+            install_autostart(app)
         return 0
     except (RuntimeError, OSError) as error:
         print(f"vox: {error}", file=sys.stderr)
