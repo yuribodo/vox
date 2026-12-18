@@ -124,7 +124,9 @@ type Bridge struct {
 
 	envStamp, historyStamp, sourceStamp, vocabularyStamp, replacementsStamp stamp
 
-	activeWindowPID func() int // the process owning the active X11 window, 0 if unknown
+	// The process owning the active X11 window: 0 if the window names none,
+	// -1 if no window is active.
+	activeWindowPID func() int
 }
 
 // New reads the current engine state. scriptsDir is the repository's scripts
@@ -162,11 +164,15 @@ func (b *Bridge) Toggle() error { return b.controller() }
 // ToggleAway is Toggle for a press inside the app. A dictation started
 // while one of the app's own windows is active would paste into it, so
 // hide (the main window) goes first and the take starts only once another
-// window is active, which then receives the text.
+// window is active, which then receives the text. Right after the hide the
+// window manager may have no active window yet, so that waits too.
 func (b *Bridge) ToggleAway(hide func()) error {
 	if s := b.Snapshot().State; s != Listening && s != Transcribing && b.activeWindowPID() == os.Getpid() {
 		hide()
-		for deadline := time.Now().Add(time.Second); b.activeWindowPID() == os.Getpid(); time.Sleep(20 * time.Millisecond) {
+		for deadline := time.Now().Add(time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if pid := b.activeWindowPID(); pid != os.Getpid() && pid != -1 {
+				break
+			}
 			if time.Now().After(deadline) {
 				return errors.New("no other window to dictate into")
 			}
@@ -180,7 +186,13 @@ func (b *Bridge) ToggleAway(hide func()) error {
 func activeWindowPID() int {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "xdotool", "getactivewindow", "getwindowpid").Output()
+	// Like capture_desktop_target in vox-desktop-toggle.sh: no window id, no destination.
+	window, err := exec.CommandContext(ctx, "xdotool", "getactivewindow").Output()
+	id := strings.TrimSpace(string(window))
+	if _, convErr := strconv.ParseUint(id, 10, 64); err != nil || convErr != nil {
+		return -1
+	}
+	out, err := exec.CommandContext(ctx, "xdotool", "getwindowpid", id).Output()
 	if err != nil {
 		return 0
 	}

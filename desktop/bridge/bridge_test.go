@@ -399,11 +399,20 @@ func TestToggleAwayHidesTheAppFirst(t *testing.T) {
 	scripts, _ := fakeEngine(t)
 	b := New(scripts)
 	args := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "controller-args")
-	active := os.Getpid()
-	b.activeWindowPID = func() int { return active }
+	active, between := os.Getpid(), 0
+	b.activeWindowPID = func() int {
+		if between > 0 { // no active window for a moment after the hide
+			between--
+			if _, err := os.Stat(args); err == nil {
+				t.Error("controller ran with no window active")
+			}
+			return -1
+		}
+		return active
+	}
 	hidden := 0
-	must(t, b.ToggleAway(func() { hidden++; active = 1 }))
-	if _, err := os.Stat(args); hidden != 1 || err != nil {
+	must(t, b.ToggleAway(func() { hidden++; active, between = 1, 3 }))
+	if _, err := os.Stat(args); hidden != 1 || between != 0 || err != nil {
 		t.Fatalf("hidden %d times, controller: %v", hidden, err)
 	}
 
