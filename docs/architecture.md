@@ -58,6 +58,26 @@ Flow Bar reads only a small tail of the growing file and calculates an RMS
 level. The meter therefore reflects real microphone input rather than a
 decorative animation.
 
+When the warm whisper-server is ready, the supervisor also publishes live
+partial transcripts for the overlay. Every 800 ms, while `toggle.Active` sees
+the recorder process still running, it sends the last 15 seconds of the
+growing WAV (at least 0.5 s) to whisper-server with greedy decoding and
+atomically replaces `desktop-partial.json` (`0600`) with
+`{"started_at", "text"}`; `started_at` matches `recording.json`, so a reader
+can ignore an earlier take. Passes run one at a time and a tick that falls
+during a pass is dropped. The file is deleted as soon as the recorder stops,
+on cancel, and when the supervisor exits. Without the warm server there are
+no partials. The overlay marks the last two words tentative.
+
+Partials never feed the pasted text: the second press runs the normal
+transcription on the whole WAV. Latency budget: whisper-server decodes one
+request at a time, so a partial pass already running when the recorder stops
+delays the final transcription by at most that one greedy pass over at most
+15 seconds of audio, and by nothing once the recorder is gone, because no new
+pass starts then.
+GPU and CPU contention is likewise one bounded request at a time, and only
+while recording.
+
 The overlay uses a GTK notification window that:
 
 - stays above ordinary windows;

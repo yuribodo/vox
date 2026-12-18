@@ -207,6 +207,15 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 		_ = os.Remove(llmSocketPath(cfg.Dir))
 	}
 
+	// Registered last, so the publisher stops before the servers do.
+	partials, stopPartials := context.WithCancel(ctx)
+	published := make(chan struct{})
+	go func() {
+		defer close(published)
+		publishPartials(partials, cfg.Dir, state.WhisperURL(), partialEvery, toggle.Active)
+	}()
+	defer func() { stopPartials(); <-published }()
+
 	var llamaDone <-chan struct{}
 	if llama != nil {
 		llamaDone = llama.done
@@ -413,12 +422,15 @@ func freePort() (int, error) {
 	return listener.Addr().(*net.TCPAddr).Port, nil
 }
 
-func writeState(dir string, state State) error {
-	data, err := json.Marshal(state)
+func writeState(dir string, state State) error { return writePrivate(statePath(dir), state) }
+
+// writePrivate replaces path atomically with value as JSON in a 0600 file.
+func writePrivate(path string, value any) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	temporary := statePath(dir) + ".tmp"
+	temporary := path + ".tmp"
 	_ = os.Remove(temporary)
 	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -431,7 +443,7 @@ func writeState(dir string, state State) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporary, statePath(dir))
+	return os.Rename(temporary, path)
 }
 
 // Touch records use so the supervisor's idle timer restarts.
