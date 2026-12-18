@@ -80,8 +80,8 @@ directory; they are not committed to the source repository.
 | [Motion 15.0.3](https://github.com/motiondivision/motion), framer-motion, motion-dom, motion-utils | Animation | MIT; copyright 2024 Motion B.V., copyright 2018 Framer B.V. |
 | [cmdk 1.1.1](https://github.com/pacocoursey/cmdk) | Command palette | MIT; copyright 2022 Paco Coursey |
 | [Radix UI primitives](https://github.com/radix-ui/primitives) (`@radix-ui/react-dialog` and its `@radix-ui/*` helpers) | Dialog used by cmdk | MIT; copyright 2022 WorkOS |
-| react-remove-scroll, react-remove-scroll-bar, react-style-singleton, use-callback-ref, use-sidecar, get-nonce, detect-node-es | Scroll locking used by Radix | MIT; copyright 2017 Anton Korzunov |
-| [Lucide 1.94.0](https://github.com/lucide-icons/lucide) (`lucide-react`) | Icons | ISC; copyright 2026 Lucide Icons and Contributors |
+| react-remove-scroll, react-remove-scroll-bar, react-style-singleton, use-callback-ref, use-sidecar, get-nonce, detect-node-es | Scroll locking used by Radix | MIT; copyright 2017-2020 Anton Korzunov; detect-node-es copyright 2017 Ilya Kantor |
+| [Lucide 1.94.0](https://github.com/lucide-icons/lucide) (`lucide-react`) | Icons | ISC; copyright 2026 Lucide Icons and Contributors; icons derived from Feather are MIT, copyright 2013-present Cole Bemis |
 | [clsx 2.1.1](https://github.com/lukeed/clsx) | Class name helper | MIT; copyright Luke Edwards |
 | [tailwind-merge 3.7.3](https://github.com/dcastil/tailwind-merge) | Class name merging | MIT; copyright 2021 Dany Castillo |
 | [tslib 2.9.1](https://github.com/microsoft/tslib) | TypeScript runtime helpers | 0BSD; copyright Microsoft Corporation |
