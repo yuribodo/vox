@@ -239,7 +239,7 @@ function StateLabel({ s }: { s: VoxSnapshot }) {
       </>
     )
   if (s.state === "transcribing") return <ShimmeringText text={`Transcribing · ${mode}`} {...SHIMMER} />
-  if (s.state === "pasted") return <span className="text-moss">Pasted in {s.last?.app}</span>
+  if (s.state === "pasted") return <span className="text-moss">{s.last?.app ? `Pasted in ${s.last.app}` : "Pasted"}</span>
   return <span className="text-danger">Didn’t catch that</span>
 }
 
@@ -280,7 +280,7 @@ function Footer({ s, compact = false }: { s: VoxSnapshot; compact?: boolean }) {
           {s.state === "pasted" && s.last && (
             <>
               <Check className="ml-1 size-3.5 shrink-0 text-moss" aria-hidden />
-              <span className="whitespace-nowrap text-ink-2">Pasted in {s.last.app}</span>
+              <span className="whitespace-nowrap text-ink-2">{s.last.app ? `Pasted in ${s.last.app}` : "Pasted"}</span>
               <span className="truncate text-faint">· not sent · {wordCount(cleanText(s.last.segments))} words</span>
               <span className="flex-1" />
               Again <Kbd keys="Super ⇧ V" />
