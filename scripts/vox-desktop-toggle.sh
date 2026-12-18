@@ -171,6 +171,17 @@ select_source() {
   write_status "recording" "Super + V para concluir"
 }
 
+cancel_recording() {
+  [[ -f "$state_file" ]] || return 0
+  if ! (exec 9>&-; cd "$project_root" && "$vox_binary" cancel) >>"$command_log" 2>&1; then
+    write_status "error" "Não consegui cancelar a gravação"
+    return 1
+  fi
+  rm -f -- "$target_file"
+  # idle closes the Flow Bar.
+  write_status "idle" "Gravação descartada"
+}
+
 paste_last() {
   local window_id last_file status=0
   # A recording owns the Flow Bar; an error status here would hide it mid-dictation.
@@ -230,6 +241,12 @@ if [[ ! -x "$vox_binary" ]]; then
   write_status "error" "Compile o Vox primeiro: make build"
   launch_overlay
   exit 1
+fi
+
+if [[ "${1:-}" == "--cancel" ]]; then
+  [[ $# -eq 1 ]] || exit 2
+  cancel_recording
+  exit $?
 fi
 
 if [[ "${1:-}" == "--select-source" ]]; then

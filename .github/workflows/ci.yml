@@ -26,6 +26,11 @@ jobs:
           cache: false
       - name: Test with race detector
         run: go test -race ./...
+      - name: Test desktop bridge
+        working-directory: desktop
+        run: |
+          go test -race ./...
+          go vet ./...
       - name: Test desktop helpers
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Vet

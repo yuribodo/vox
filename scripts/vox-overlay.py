@@ -542,6 +542,9 @@ class VoxOverlay:
 
     def _apply_status(self, status: dict[str, str]) -> None:
         mode = status.get("state", "starting")
+        if mode == "idle":  # the recording was cancelled
+            Gtk.main_quit()
+            return
         self.mode = mode if mode in ACCENTS else "error"
         self.bar.set_mode(self.mode, status.get("message", ""))
         microphone_name = status.get("microphone_name", "Microfone padrão")
