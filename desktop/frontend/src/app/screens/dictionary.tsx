@@ -1,5 +1,6 @@
 import { Plus, X } from "lucide-react"
 import { useState, type ReactNode } from "react"
+import { replacementProblem, squash } from "@/vox/dictionary"
 import { useVox, vox } from "@/vox/use-vox"
 import { toast } from "../toast"
 import { Page, Section } from "./page"
@@ -39,7 +40,7 @@ export function DictionaryScreen() {
 
   const addWord = (e: React.FormEvent) => {
     e.preventDefault()
-    const w = word.trim()
+    const w = squash(word)
     if (!w) return
     const dup = s.vocabulary.find((x) => x.toLowerCase() === w.toLowerCase())
     if (dup) return toast(`“${dup}” is already in your vocabulary`)
@@ -50,12 +51,9 @@ export function DictionaryScreen() {
 
   const addReplacement = (e: React.FormEvent) => {
     e.preventDefault()
-    // Same shape polish.ParseRules accepts: a non-empty `heard => wanted`; the first "=>" splits the line.
-    const r = { heard: heard.trim().replace(/\s+/g, " "), wanted: wanted.trim() }
-    if (!r.heard || !r.wanted) return
-    if (r.heard.includes("=>")) return toast("“=>” can’t be part of what Whisper hears")
-    const dup = s.replacements.find((x) => x.heard.toLowerCase() === r.heard.toLowerCase())
-    if (dup) return toast(`“${dup.heard}” already becomes “${dup.wanted}”`)
+    const r = { heard: squash(heard), wanted: wanted.trim() }
+    const problem = replacementProblem(r, s.replacements)
+    if (problem) return toast(problem)
     vox.addReplacement(r)
     setHeard("")
     setWanted("")
