@@ -29,16 +29,32 @@ var dist embed.FS
 var icon []byte
 
 // App is what the frontend can call (src/vox/engine.ts, by name).
-type App struct{ b *bridge.Bridge }
+type App struct {
+	b   *bridge.Bridge
+	win *application.WebviewWindow // the main window
+}
 
-func (a *App) Snapshot() bridge.Snapshot                          { return a.b.Snapshot() }
-func (a *App) Toggle() error                                      { return a.b.Toggle() }
+func (a *App) Snapshot() bridge.Snapshot { return a.b.Snapshot() }
+
+// Toggle starts or stops a dictation from a button in the app. Only setup's
+// practice pastes into the app on purpose (here); otherwise the main window
+// hides first so the text goes to the window that was active before it.
+func (a *App) Toggle(here bool) error {
+	if here {
+		return a.b.Toggle()
+	}
+	return a.b.ToggleAway(func() { a.win.Hide() })
+}
 func (a *App) Cancel() error                                      { return a.b.Cancel() }
 func (a *App) SetMic(id string) error                             { return a.b.SetMic(id) }
 func (a *App) DeleteHistory(ctx context.Context, id string) error { return a.b.DeleteHistory(ctx, id) }
 func (a *App) ClearHistory(ctx context.Context) error             { return a.b.ClearHistory(ctx) }
 func (a *App) SetConfig(key, value string) error                  { return a.b.SetConfig(key, value) }
 func (a *App) UnsetConfig(key string) error                       { return a.b.UnsetConfig(key) }
+func (a *App) AddWord(word string) error                          { return a.b.AddWord(word) }
+func (a *App) RemoveWord(word string) error                       { return a.b.RemoveWord(word) }
+func (a *App) AddReplacement(heard, wanted string) error          { return a.b.AddReplacement(heard, wanted) }
+func (a *App) RemoveReplacement(heard string) error               { return a.b.RemoveReplacement(heard) }
 
 func main() {
 	// The binary lives in the checkout, next to the scripts the shortcuts run.
@@ -58,6 +74,7 @@ func main() {
 		log.Fatal(err)
 	}
 	b := bridge.New(scripts)
+	api := &App{b: b}
 
 	var win *application.WebviewWindow
 	open := func() {
@@ -68,7 +85,7 @@ func main() {
 		Name:        "Vox",
 		Description: "Private, local dictation",
 		Icon:        icon,
-		Services:    []application.Service{application.NewService(&App{b})},
+		Services:    []application.Service{application.NewService(api)},
 		Assets:      application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
 		Linux:       application.LinuxOptions{DisableQuitOnLastWindowClosed: true, ProgramName: "vox-desktop"},
 		// Starting it again (a launcher or a keyboard shortcut) reopens the window.
@@ -88,6 +105,7 @@ func main() {
 		MinHeight: 560,
 		Linux:     application.LinuxWindow{Icon: icon},
 	})
+	api.win = win
 	// Closing only hides it: the app and the overlay keep running.
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		win.Hide()

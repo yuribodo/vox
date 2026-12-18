@@ -176,61 +176,25 @@ export function DitherOrb({ level, mode, tone = "ink", visible = true, className
 
 const ZED = ["xxxx", "..x.", ".x..", "xxxx"]
 
+type Look = VoiceMood | "happy" | "sleep"
+
 /** Eye sprites (holes) that replace the library's eyes for some moods: [left, right]. */
-const EYES: Partial<Record<VoiceMood | "happy" | "sleep", [string[], string[]]>> = {
+const EYES: Partial<Record<Look, [string[], string[]]>> = {
   happy: [[".xxx.", "xx.xx", "x...x"], [".xxx.", "xx.xx", "x...x"]],
   sleep: [["x...x", ".xxx."], ["x...x", ".xxx."]],
   praise: [[".x.x.", "xxxxx", ".xxx.", "..x.."], [".x.x.", "xxxxx", ".xxx.", "..x.."]],
   shout: [["xx...", ".xxx.", "xx..."], ["...xx", ".xxx.", "...xx"]],
 }
 
-/**
- * The libraries.dev bot (bot-avatars, MIT), re-rendered as 1-bit dots, and it is the level meter too:
- * its outline swells with your voice and a slow wave travels around it, each syllable pops it on a spring,
- * and after a second of silence it settles back to breathing. The face never moves, so it stays readable.
- * `burst` changing sends one echo of the outline out (the paste). The source canvas stays in the DOM,
- * invisible, because the library pauses itself when offscreen.
- */
-export function DitherBot({
-  level,
-  type = "blob",
-  state = "default",
-  tone = "ink",
-  visible = true,
-  size = 64,
-  cell = 3,
-  reactive = true,
-  burst = 0,
-  words = null,
-  sleep = 0,
-  feel = null,
-  className,
-}: Common & {
-  type?: BotAvatarType
-  state?: BotAvatarState
-  size?: number
-  cell?: number
-  reactive?: boolean
-  burst?: number
-  /** What the live words sound like (from wordsMood); loudness adds shouting and whispering. */
-  words?: "angry" | "praise" | null
-  /** 0 awake, up to 0.8 drowsy (lids drop), 1 asleep (eyes shut, slow breath, Zzz). Dropping back to 0 startles it awake. */
-  sleep?: number
-  /** Being touched: `happy` while the pointer rests on it, `love` for a click. */
-  feel?: "happy" | "love" | null
-}) {
-  // The mood only reaches React when it changes (tone, headphones); everything per frame stays in the ref.
-  const [mood, setMood] = useState<VoiceMood>("neutral")
-  const wordsRef = useRef(words)
-  wordsRef.current = words
-  const life = useRef({ sleep, feel })
-  life.current = { sleep, feel }
-  const src = useRef<HTMLCanvasElement>(null)
-  const ref = useRef<HTMLCanvasElement>(null)
-  // Room for the swell and the echo: 4 cells, which is the gap to the text and the card's padding, so nothing spills.
-  const pad = reactive ? 4 * cell : 0
-  const outer = size + pad * 2
-  const s = useRef({
+// Reduced motion: the body steps between three sizes, up past these levels and back down below them.
+const STEP_UP = [0.18, 0.4]
+const STEP_DOWN = [0.12, 0.32]
+
+type Feel = "happy" | "love" | null
+
+/** DitherBot's per-frame state. `pose` is derived once per frame and read by every cell. */
+function newBotState(burst: number) {
+  return {
     data: null as Uint8ClampedArray | null,
     bw: 0,
     now: 0,
@@ -252,213 +216,404 @@ export function DitherBot({
     m: 0,
     eyes: { top: 0, l: 0, r: 0, ly: 0, ry: 0, ok: false },
     sleep: 0,
-    feel: null as "happy" | "love" | null,
+    think: 0,
+    feel: null as Feel,
     zeds: [] as number[],
     zedAt: 0,
     sample: document.createElement("canvas"),
-  })
+    pose: { pc: 0, bc: 0, cx: 0, cy: 0, R: 0, mood: "neutral" as VoiceMood, m: 0, look: "neutral" as Look, sink: 0, jx: 0, jy: 0, hop: 0, gazeX: 0, gazeY: 0 },
+  }
+}
+type BotState = ReturnType<typeof newBotState>
+
+/** What one frame of DitherBot reads from its props and refs. */
+type BotInput = {
+  level: () => number
+  burst: number
+  reactive: boolean
+  reduce: boolean
+  words: "angry" | "praise" | null
+  life: { sleep: number; feel: Feel; thinking: boolean }
+  src: HTMLCanvasElement | null
+  setMood: (m: VoiceMood) => void
+  bc: number
+  pc: number
+}
+
+/** Once per frame, before the first cell: advance every clock, spring and mood, and resample the source. */
+function updateBot(st: BotState, io: BotInput) {
+  // Own clock: the renderer passes t = 0 under reduced motion, but the meter still has to follow the voice.
+  const t = performance.now() / 1000
+  const dt = Math.min(0.064, t - (st.now || t))
+  st.now = t
+  updateMeter(st, io.level(), t, dt)
+  updateBurst(st, io.burst, t)
+  updateMood(st, io, t, dt)
+  updateLife(st, io.life, io.reduce, t, dt)
+  if (!io.reduce) {
+    // Shouting sends a shockwave out every 0.45 s.
+    if (st.mood === "shout" && t - st.echo > 0.45) st.echo = t
+  }
+  sampleSource(st, io.src, io.bc)
+  updatePose(st, io.reduce, io.bc, io.pc)
+}
+
+/** The level meter: fast and slow followers, talking, the reduced-motion size step, and the syllable spring. */
+function updateMeter(st: BotState, target: number, t: number, dt: number) {
+  st.l += (target - st.l) * (1 - Math.exp(-dt / (target > st.l ? 0.03 : 0.16)))
+  st.slow += (target - st.slow) * (1 - Math.exp(-dt / 0.4))
+  if (target > 0.14) st.voiced = t
+  const talking = t - st.voiced < 1 ? 1 : 0
+  st.awake += (talking - st.awake) * (1 - Math.exp(-dt / (talking ? 0.1 : 0.5)))
+  if (st.step < 2 && st.slow > STEP_UP[st.step]) st.step++
+  else if (st.step > 0 && st.slow < STEP_DOWN[st.step - 1]) st.step--
+  // A syllable: a rising edge above speaking level kicks a spring (ω 26 rad/s, ζ 0.35: one soft overshoot).
+  if (st.l > 0.3 && st.l - st.prev > 0.6 * dt && t - st.emitted > 0.18) {
+    st.vel += 9 * Math.min(1, st.l)
+    st.emitted = t
+  }
+  st.prev = st.l
+  st.vel += (-26 * 26 * st.pop - 2 * 0.35 * 26 * st.vel) * dt
+  st.pop += st.vel * dt
+}
+
+function updateBurst(st: BotState, burst: number, t: number) {
+  if (st.burst === burst) return
+  // The paste: a satisfied pop out of the gathered-in thinking shape, and an echo.
+  if (burst) {
+    st.echo = t
+    st.vel += 8
+  }
+  st.burst = burst
+}
+
+function updateMood(st: BotState, io: BotInput, t: number, dt: number) {
+  // Mood: a new reading must last 0.5 s to take over, and a mood holds at least 1.2 s, so it never flickers.
+  // Thinking clears it at once, so the reading face is never a dim whisper or a scowl.
+  const thinking = io.life.thinking ? 1 : 0
+  const next = io.reactive && !thinking ? voiceMood(io.words, st.slow, st.awake > 0.5) : "neutral"
+  if (next !== st.candidate) {
+    st.candidate = next
+    st.candidateAt = t
+  }
+  if (st.candidate !== st.mood && (thinking || (t - st.candidateAt > 0.5 && t - st.moodAt > 1.2))) {
+    st.mood = st.candidate
+    st.moodAt = t
+    st.m = 0
+    io.setMood(st.mood)
+  }
+  st.m += (1 - st.m) * (1 - Math.exp(-dt / 0.25))
+  st.think = io.reduce ? thinking : st.think + (thinking - st.think) * (1 - Math.exp(-dt / 0.3))
+}
+
+/** Sleep, being touched, and the Zzz it breathes out. */
+function updateLife(st: BotState, life: BotInput["life"], reduce: boolean, t: number, dt: number) {
+  // Sleep eases in slowly and snaps out: waking from a nap is a startle (a big pop and an echo).
+  const want = life.sleep
+  if (want === 0 && st.sleep > 0.5) {
+    st.vel += 14
+    st.echo = t
+    st.zeds = []
+  }
+  st.sleep += (want - st.sleep) * (1 - Math.exp(-dt / (want < st.sleep ? 0.08 : 1.2)))
+  if (life.feel !== st.feel) {
+    if (life.feel === "love") st.vel += 10
+    st.feel = life.feel
+  }
+  if (st.sleep > 0.98 && !reduce && t - st.zedAt > 1.4) {
+    st.zedAt = t
+    st.zeds.push(t)
+  }
+  st.zeds = st.zeds.filter((z) => t - z < 2.4)
+}
+
+/** Downscales the library's canvas into `st.data` (bc x bc) and finds the eyes on it. */
+function sampleSource(st: BotState, img: HTMLCanvasElement | null, bc: number) {
+  const sctx = st.sample.getContext("2d", { willReadFrequently: true })
+  if (!img || !sctx || !img.width) return
+  st.sample.width = bc
+  st.sample.height = bc
+  sctx.clearRect(0, 0, bc, bc)
+  // Mipmapped downscale: the eyes survive as area averages instead of aliasing in and out.
+  sctx.imageSmoothingQuality = "high"
+  // The library draws into an overscanned canvas (room for hops); crop back to the body box.
+  const sw = img.width / BOT_AVATAR_OVERSCAN
+  const sh = img.height / BOT_AVATAR_OVERSCAN
+  sctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, bc, bc)
+  st.data = sctx.getImageData(0, 0, bc, bc).data
+  st.bw = bc
+  st.eyes = findEyes(st.data, bc)
+}
+
+const mean = (sum: number, n: number, otherwise: number) => (n ? sum / n : otherwise)
+
+/** Where the eyes are this frame, for the angry brows. */
+function findEyes(data: Uint8ClampedArray, bc: number): BotState["eyes"] {
+  let top = bc
+  let l = 0
+  let ln = 0
+  let rr = 0
+  let rn = 0
+  let ly = 0
+  let ry = 0
+  for (let v = 0; v < bc; v++)
+    for (let u = 0; u < bc; u++) {
+      const j = (v * bc + u) * 4
+      if (data[j + 3] > 128 && data[j + 1] - data[j] > 18) {
+        top = Math.min(top, v)
+        if (u < bc / 2) (l += u, ly += v, ln++)
+        else (rr += u, ry += v, rn++)
+      }
+    }
+  return { top, l: mean(l, ln, bc * 0.35), r: mean(rr, rn, bc * 0.65), ly: mean(ly, ln, bc * 0.5), ry: mean(ry, rn, bc * 0.5), ok: ln > 0 && rn > 0 }
+}
+
+/** The per-frame values every cell shares: geometry, the face's mood, and the body's offsets. */
+function updatePose(st: BotState, reduce: boolean, bc: number, pc: number) {
+  const p = st.pose
+  p.pc = pc
+  p.bc = bc
+  p.cx = (bc - 1) / 2
+  p.cy = bc * 0.55
+  p.R = bc * 0.45
+  poseMood(st, reduce)
+  poseMotion(st, reduce)
+}
+
+function poseMood(st: BotState, reduce: boolean) {
+  const p = st.pose
+  const asleep = st.sleep > 0.98
+  const love = st.feel === "love"
+  p.mood = reduce || asleep ? "neutral" : love ? "praise" : st.mood
+  p.m = love ? 1 : st.m
+  p.look = asleep ? "sleep" : st.feel === "happy" ? "happy" : p.mood
+}
+
+function poseMotion(st: BotState, reduce: boolean) {
+  const p = st.pose
+  const t = st.now
+  const { mood, m } = p
+  // Asleep it sinks a cell and breathes slow and deep.
+  p.sink = reduce ? 0 : Math.round(st.sleep * 1.2)
+  // Shake (shout hard, angry a low rumble) and a happy bounce for praise, all in cells.
+  const jolt = mood === "shout" ? 0.9 * st.slow : mood === "angry" ? 0.45 : 0
+  const sh = Math.floor(t * 30)
+  p.jx = jolt ? Math.round(Math.sin(sh * 12.9898) * 43758.5453 % 1) * jolt * m : 0
+  p.jy = jolt ? Math.round(Math.sin(sh * 78.233) * 12543.123 % 1) * jolt * m : 0
+  p.hop = mood === "praise" ? -Math.abs(Math.sin(t * 6)) * 1.4 * m : 0
+  // Reading what you said: eyes drop a cell and sweep left to right along a line, then return. Static under reduced motion.
+  const read = reduce ? 0.9 : (t * 0.75) % 1
+  p.gazeX = st.think > 0.5 ? Math.round((read - 0.5) * 2.9) : 0
+  p.gazeY = st.think > 0.5 ? 1 : 0
+}
+
+/** One cell of the bot: the warped body if it lands on it, else the overlays around it. */
+function botCell(st: BotState, x: number, y: number, reactive: boolean, reduce: boolean) {
+  const d = st.data
+  if (!d) return 0
+  const p = st.pose
+  const dx = x - p.pc - p.cx - p.jx
+  const dy = y - p.pc - p.cy - p.jy - p.hop - p.sink
+  const r = Math.hypot(dx, dy)
+  const push = edgePush(st, dx, dy, reactive, reduce)
+  const k = r > 0.01 ? Math.max(0, r - push * clamp((r / p.R - 0.5) / 0.4)) / r : 1
+  const sx = Math.round(p.cx + dx * k)
+  const sy = Math.round(p.cy + dy * k)
+  if (alphaAt(st, d, sx, sy) > 128) return bodyCell(st, d, sx, sy)
+  return overlayCell(st, d, x, y, dx, dy, r, reactive, reduce)
+}
+
+/** Alpha of the sampled source at (u, v), 0 outside it. */
+function alphaAt(st: BotState, d: Uint8ClampedArray, u: number, v: number) {
+  return u < 0 || v < 0 || u >= st.bw || v >= st.bw ? 0 : d[(v * st.bw + u) * 4 + 3]
+}
+
+// Inverse warp, edge only: cells past 50% of the radius sample nearer the centre, so the outline grows by `push` cells.
+function edgePush(st: BotState, dx: number, dy: number, reactive: boolean, reduce: boolean) {
+  if (!reactive) return 0
+  const th = st.think
+  if (reduce) return st.step * 0.9 - th * 0.9
+  const t = st.now
+  const a = Math.atan2(dy, dx)
+  const swell = (st.l * st.awake + st.pop) * 2.8 * (0.6 + 0.4 * Math.sin(a * 2 - t * 5.5))
+  let push = swell + Math.sin(t * 2.1) * 0.35 * (1 - st.awake)
+  // Thinking: gathered in by a cell, chewing (a slow in-out) with a lump rolling around the outline.
+  if (th > 0) push = push * (1 - th) + th * (-0.9 + 0.35 * Math.sin(t * 4.2) + 0.35 * Math.sin(a * 2 - t * 2.4))
+  push = moodPush(push, st.pose.mood, st.pose.m, a, t)
+  if (st.sleep > 0) push = push * (1 - st.sleep) + (Math.sin(t * 1.3) * 0.7 - 0.3) * st.sleep
+  return push
+}
+
+function moodPush(push: number, mood: VoiceMood, m: number, a: number, t: number) {
+  if (mood === "shout") push *= 1 + 0.6 * m
+  // Angry: the outline bristles into spikes; whisper: the body draws in.
+  if (mood === "angry") push += Math.max(0, Math.sin(a * 9 + t * 14)) * 1.3 * m
+  if (mood === "praise") push = push * (1 - 0.5 * m) + 0.6 * m
+  if (mood === "whisper") push -= 0.9 * m
+  return push
+}
+
+/** A cell on the body, sampled at (sx, sy): eye and brow holes, their rings, the outline, then shading. */
+function bodyCell(st: BotState, d: Uint8ClampedArray, sx: number, sy: number) {
+  const p = st.pose
+  // Eyes are hard holes, framed by one ring of solid dots so dither never eats them.
+  if (eyeHole(st, d, sx, sy)) return 0
+  if (browHole(st, sx, sy)) return 0
+  if (eyeHole(st, d, sx - 1, sy) || eyeHole(st, d, sx + 1, sy) || eyeHole(st, d, sx, sy - 1) || eyeHole(st, d, sx, sy + 1)) return 1
+  // A solid one-dot outline keeps the silhouette crisp where the shadow side thins out.
+  if (alphaAt(st, d, sx - 1, sy) < 128 || alphaAt(st, d, sx + 1, sy) < 128 || alphaAt(st, d, sx, sy - 1) < 128 || alphaAt(st, d, sx, sy + 1) < 128) return 1
+  // Shading becomes dot density: lit side near solid, shadow side never below ~half, so the form stays one mass.
+  const i = (sy * st.bw + sx) * 4
+  const lum = (0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]) / 255
+  const v = 0.45 + 0.55 * clamp((lum - 0.18) * 1.7) ** 1.4
+  // Whispering thins the body out: it gets quieter, like you.
+  return p.mood === "whisper" ? v * (1 - 0.3 * p.m) : v
+}
+
+/** The eye hole test, with the gaze offset of the reading sweep. */
+function eyeHole(st: BotState, d: Uint8ClampedArray, u: number, v: number) {
+  return hole(st, d, u - st.pose.gazeX, v - st.pose.gazeY)
+}
+
+function hole(st: BotState, d: Uint8ClampedArray, u: number, v: number) {
+  const p = st.pose
+  const e = st.eyes
+  // Mood eyes: hearts when praised, > < when shouted at, half-closed when whispering.
+  const sprite = EYES[p.look]
+  if (sprite && e.ok && (p.look !== p.mood || p.m > 0.3)) return spriteEye(sprite[0], e.l, e.ly, u, v) || spriteEye(sprite[1], e.r, e.ry, u, v)
+  // The face is drawn in pure green ink, so (g - r) is a face mask on the warm grey body.
+  const face = u < 0 || v < 0 || u >= st.bw || v >= st.bw ? 0 : d[(v * st.bw + u) * 4 + 1] - d[(v * st.bw + u) * 4]
+  if (face <= 18) return false
+  // Lids: half shut when whispering, drooping as it gets sleepy.
+  const lid = Math.max(p.mood === "whisper" && p.m > 0.3 ? 0.5 : 0, st.sleep * 0.85, st.think * 0.35)
+  if (!lid || !e.ok) return true
+  const ey = u < p.bc / 2 ? e.ly : e.ry
+  const h = Math.max(1, ey - e.top)
+  return v >= ey - h + lid * 2 * h
+}
+
+/** One eye sprite, centred on the eye the library drew at (ex, ey). */
+function spriteEye(rows: string[], ex: number, ey: number, u: number, v: number) {
+  const a = u - Math.round(ex - 2)
+  const b = v - Math.round(ey - (rows.length - 1) / 2)
+  return b >= 0 && b < rows.length && rows[b][a] === "x"
+}
+
+// Angry brows: two holes slanting down toward the nose, just above the eyes.
+function browHole(st: BotState, sx: number, sy: number) {
+  const e = st.eyes
+  if (!(st.pose.mood === "angry" && e.ok && st.pose.m > 0.3)) return false
+  const by = e.top - 1.4
+  return onBrow(sx - e.l, sy, by) || onBrow((sx - e.r) * -1, sy, by)
+}
+
+function onBrow(u: number, sy: number, by: number) {
+  return u > -2.2 && u < 1.8 && Math.abs(sy - (by + u * 0.5)) < 0.75
+}
+
+/** A cell off the body: the thinking orbit, the Zzz, then the paste echo. */
+function overlayCell(st: BotState, d: Uint8ClampedArray, x: number, y: number, dx: number, dy: number, r: number, reactive: boolean, reduce: boolean) {
+  const th = st.think
+  if (th > 0.02 && reactive && orbitDot(st, x, y, reduce)) return th
+  const z = zedCell(st, x, y)
+  if (z >= 0) return z
+  return echoCell(st, d, x, dx, dy, r, reduce)
+}
+
+// Thinking: three dots orbit just outside the body, like a loader that circles the blob.
+function orbitDot(st: BotState, x: number, y: number, reduce: boolean) {
+  const p = st.pose
+  for (let i = 0; i < 3; i++) {
+    const ang = (reduce ? -0.6 : st.now * 2.6) - i * 0.5
+    if (x - p.pc === Math.round(p.cx + Math.cos(ang) * (p.R + 1.8)) && y - p.pc === Math.round(p.cy + Math.sin(ang) * (p.R + 1.8))) return true
+  }
+  return false
+}
+
+// Zzz: small pixel Zs drifting up and to the right while it sleeps. -1 where there is none.
+function zedCell(st: BotState, x: number, y: number) {
+  const { pc, bc } = st.pose
+  for (const z of st.zeds) {
+    const age = (st.now - z) / 2.4
+    const u = x - Math.round(pc + bc * 0.72 + age * 3)
+    const v = y - Math.round(pc + bc * 0.3 - age * (bc * 0.45 + pc))
+    if (u >= 0 && u < 4 && v >= 0 && v < 4 && ZED[v][u] === "x") return Math.sin(age * Math.PI) ** 0.6
+  }
+  return -1
+}
+
+// The paste echo: the silhouette grown by 1 to 3.5 cells, drawn as a 2-cell band, fading over 0.7 s.
+function echoCell(st: BotState, d: Uint8ClampedArray, x: number, dx: number, dy: number, r: number, reduce: boolean) {
+  const age = (st.now - st.echo) / 0.7
+  if (age < 0 || age >= 1 || reduce || x - st.pose.pc > st.pose.bc + 1) return 0
+  const off = 1 + age * 2.5
+  return r > 0.01 && alphaAlong(st, d, dx, dy, (r - off) / r) > 90 && alphaAlong(st, d, dx, dy, (r - off + 2) / r) <= 90 ? (1 - age) ** 1.2 : 0
+}
+
+/** Source alpha at the point scaled by k along (dx, dy) from the centre. */
+function alphaAlong(st: BotState, d: Uint8ClampedArray, dx: number, dy: number, k: number) {
+  return alphaAt(st, d, Math.round(st.pose.cx + dx * k), Math.round(st.pose.cy + dy * k))
+}
+
+/**
+ * The libraries.dev bot (bot-avatars, MIT), re-rendered as 1-bit dots, and it is the level meter too:
+ * its outline swells with your voice and a slow wave travels around it, each syllable pops it on a spring,
+ * and after a second of silence it settles back to breathing. The face never moves, so it stays readable.
+ * `burst` changing sends one echo of the outline out (the paste). `thinking` (Whisper at work) gathers the body in,
+ * chews with a slow wobble, sweeps the eyes as if reading, and orbits three dots. The source canvas stays in the DOM,
+ * invisible, because the library pauses itself when offscreen.
+ */
+export function DitherBot({
+  level,
+  type = "blob",
+  state = "default",
+  tone = "ink",
+  visible = true,
+  size = 64,
+  cell = 3,
+  reactive = true,
+  burst = 0,
+  words = null,
+  sleep = 0,
+  feel = null,
+  thinking = false,
+  className,
+}: Common & {
+  type?: BotAvatarType
+  state?: BotAvatarState
+  size?: number
+  cell?: number
+  reactive?: boolean
+  burst?: number
+  /** What the live words sound like (from wordsMood); loudness adds shouting and whispering. */
+  words?: "angry" | "praise" | null
+  /** 0 awake, up to 0.8 drowsy (lids drop), 1 asleep (eyes shut, slow breath, Zzz). Dropping back to 0 startles it awake. */
+  sleep?: number
+  /** Being touched: `happy` while the pointer rests on it, `love` for a click. */
+  feel?: "happy" | "love" | null
+  thinking?: boolean
+}) {
+  // The mood only reaches React when it changes (tone, headphones); everything per frame stays in the ref.
+  const [mood, setMood] = useState<VoiceMood>("neutral")
+  const wordsRef = useRef(words)
+  wordsRef.current = words
+  const life = useRef({ sleep, feel, thinking })
+  life.current = { sleep, feel, thinking }
+  const src = useRef<HTMLCanvasElement>(null)
+  const ref = useRef<HTMLCanvasElement>(null)
+  // Room for the swell and the echo: 4 cells, which is the gap to the text and the card's padding, so nothing spills.
+  const pad = reactive ? 4 * cell : 0
+  const outer = size + pad * 2
+  const s = useRef(newBotState(burst))
   // Reduced motion: no wave, pop or echo; the body steps between three sizes.
   const reduce = useRef(matchMedia("(prefers-reduced-motion: reduce)").matches)
 
   const field = useRef<Field>(() => 0)
   field.current = (x, y) => {
     const st = s.current
-    const pc = pad / cell
-    const bc = Math.round(size / cell)
-    if (x === 0 && y === 0) {
-      // Own clock: the renderer passes t = 0 under reduced motion, but the meter still has to follow the voice.
-      const t = performance.now() / 1000
-      const dt = Math.min(0.064, t - (st.now || t))
-      st.now = t
-      const target = level()
-      st.l += (target - st.l) * (1 - Math.exp(-dt / (target > st.l ? 0.03 : 0.16)))
-      st.slow += (target - st.slow) * (1 - Math.exp(-dt / 0.4))
-      if (target > 0.14) st.voiced = t
-      const talking = t - st.voiced < 1 ? 1 : 0
-      st.awake += (talking - st.awake) * (1 - Math.exp(-dt / (talking ? 0.1 : 0.5)))
-      if (st.step < 2 && st.slow > [0.18, 0.4][st.step]) st.step++
-      else if (st.step > 0 && st.slow < [0.12, 0.32][st.step - 1]) st.step--
-      // A syllable: a rising edge above speaking level kicks a spring (ω 26 rad/s, ζ 0.35: one soft overshoot).
-      if (st.l > 0.3 && st.l - st.prev > 0.6 * dt && t - st.emitted > 0.18) {
-        st.vel += 9 * Math.min(1, st.l)
-        st.emitted = t
-      }
-      st.prev = st.l
-      st.vel += (-26 * 26 * st.pop - 2 * 0.35 * 26 * st.vel) * dt
-      st.pop += st.vel * dt
-      if (st.burst !== burst) {
-        if (burst) st.echo = t
-        st.burst = burst
-      }
-      // Mood: a new reading must last 0.5 s to take over, and a mood holds at least 1.2 s, so it never flickers.
-      const next = reactive ? voiceMood(wordsRef.current, st.slow, st.awake > 0.5) : "neutral"
-      if (next !== st.candidate) {
-        st.candidate = next
-        st.candidateAt = t
-      }
-      if (st.candidate !== st.mood && t - st.candidateAt > 0.5 && t - st.moodAt > 1.2) {
-        st.mood = st.candidate
-        st.moodAt = t
-        st.m = 0
-        setMood(st.mood)
-      }
-      st.m += (1 - st.m) * (1 - Math.exp(-dt / 0.25))
-      // Sleep eases in slowly and snaps out: waking from a nap is a startle (a big pop and an echo).
-      const want = life.current.sleep
-      if (want === 0 && st.sleep > 0.5) {
-        st.vel += 14
-        st.echo = t
-        st.zeds = []
-      }
-      st.sleep += (want - st.sleep) * (1 - Math.exp(-dt / (want < st.sleep ? 0.08 : 1.2)))
-      if (life.current.feel !== st.feel) {
-        if (life.current.feel === "love") st.vel += 10
-        st.feel = life.current.feel
-      }
-      if (st.sleep > 0.98 && !reduce.current && t - st.zedAt > 1.4) {
-        st.zedAt = t
-        st.zeds.push(t)
-      }
-      st.zeds = st.zeds.filter((z) => t - z < 2.4)
-      if (!reduce.current) {
-        // Shouting sends a shockwave out every 0.45 s.
-        if (st.mood === "shout" && t - st.echo > 0.45) st.echo = t
-      }
-      const img = src.current
-      const sctx = st.sample.getContext("2d", { willReadFrequently: true })
-      if (img && sctx && img.width) {
-        st.sample.width = bc
-        st.sample.height = bc
-        sctx.clearRect(0, 0, bc, bc)
-        // Mipmapped downscale: the eyes survive as area averages instead of aliasing in and out.
-        sctx.imageSmoothingQuality = "high"
-        // The library draws into an overscanned canvas (room for hops); crop back to the body box.
-        const sw = img.width / BOT_AVATAR_OVERSCAN
-        const sh = img.height / BOT_AVATAR_OVERSCAN
-        sctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, bc, bc)
-        st.data = sctx.getImageData(0, 0, bc, bc).data
-        st.bw = bc
-        // Where the eyes are this frame, for the angry brows.
-        let top = bc
-        let l = 0
-        let ln = 0
-        let rr = 0
-        let rn = 0
-        let ly = 0
-        let ry = 0
-        for (let v = 0; v < bc; v++)
-          for (let u = 0; u < bc; u++) {
-            const j = (v * bc + u) * 4
-            if (st.data[j + 3] > 128 && st.data[j + 1] - st.data[j] > 18) {
-              top = Math.min(top, v)
-              if (u < bc / 2) (l += u, ly += v, ln++)
-              else (rr += u, ry += v, rn++)
-            }
-          }
-        st.eyes = { top, l: ln ? l / ln : bc * 0.35, r: rn ? rr / rn : bc * 0.65, ly: ln ? ly / ln : bc * 0.5, ry: rn ? ry / rn : bc * 0.5, ok: ln > 0 && rn > 0 }
-      }
-    }
-    const d = st.data
-    if (!d) return 0
-    const t = st.now
-    const cx = (bc - 1) / 2
-    const cy = bc * 0.55
-    const asleep = st.sleep > 0.98
-    const mood: VoiceMood = reduce.current || asleep ? "neutral" : st.feel === "love" ? "praise" : st.mood
-    const m = st.feel === "love" ? 1 : st.m
-    const look = asleep ? "sleep" : st.feel === "happy" ? "happy" : mood
-    // Asleep it sinks a cell and breathes slow and deep.
-    const sink = reduce.current ? 0 : Math.round(st.sleep * 1.2)
-    // Shake (shout hard, angry a low rumble) and a happy bounce for praise, all in cells.
-    const jolt = mood === "shout" ? 0.9 * st.slow : mood === "angry" ? 0.45 : 0
-    const sh = Math.floor(t * 30)
-    const jx = jolt ? Math.round(Math.sin(sh * 12.9898) * 43758.5453 % 1) * jolt * m : 0
-    const jy = jolt ? Math.round(Math.sin(sh * 78.233) * 12543.123 % 1) * jolt * m : 0
-    const hop = mood === "praise" ? -Math.abs(Math.sin(t * 6)) * 1.4 * m : 0
-    const dx = x - pc - cx - jx
-    const dy = y - pc - cy - jy - hop - sink
-    const r = Math.hypot(dx, dy)
-    const R = bc * 0.45
-    const alpha = (k: number) => {
-      const sx = Math.round(cx + dx * k)
-      const sy = Math.round(cy + dy * k)
-      return sx >= 0 && sy >= 0 && sx < st.bw && sy < st.bw ? d[(sy * st.bw + sx) * 4 + 3] : 0
-    }
-    // Inverse warp, edge only: cells past 50% of the radius sample nearer the centre, so the outline grows by `push` cells.
-    let push = 0
-    if (reactive && reduce.current) push = st.step * 0.9
-    else if (reactive) {
-      const swell = (st.l * st.awake + st.pop) * 2.8 * (0.6 + 0.4 * Math.sin(Math.atan2(dy, dx) * 2 - t * 5.5))
-      push = swell + Math.sin(t * 2.1) * 0.35 * (1 - st.awake)
-      const a = Math.atan2(dy, dx)
-      if (mood === "shout") push *= 1 + 0.6 * m
-      // Angry: the outline bristles into spikes; whisper: the body draws in.
-      if (mood === "angry") push += Math.max(0, Math.sin(a * 9 + t * 14)) * 1.3 * m
-      if (mood === "praise") push = push * (1 - 0.5 * m) + 0.6 * m
-      if (mood === "whisper") push -= 0.9 * m
-      if (st.sleep > 0) push = push * (1 - st.sleep) + (Math.sin(t * 1.3) * 0.7 - 0.3) * st.sleep
-    }
-    const k = r > 0.01 ? Math.max(0, r - push * clamp((r / R - 0.5) / 0.4)) / r : 1
-    const sx = Math.round(cx + dx * k)
-    const sy = Math.round(cy + dy * k)
-    if (sx >= 0 && sy >= 0 && sx < st.bw && sy < st.bw) {
-      const i = (sy * st.bw + sx) * 4
-      if (d[i + 3] > 128) {
-        // The face is drawn in pure green ink, so (g - r) is a face mask on the warm grey body.
-        const face = (u: number, v: number) => (u < 0 || v < 0 || u >= st.bw || v >= st.bw ? 0 : d[(v * st.bw + u) * 4 + 1] - d[(v * st.bw + u) * 4])
-        const al = (u: number, v: number) => (u < 0 || v < 0 || u >= st.bw || v >= st.bw ? 0 : d[(v * st.bw + u) * 4 + 3])
-        // Mood eyes: hearts when praised, > < when shouted at, half-closed when whispering.
-        const sprite = EYES[look]
-        const eyeHole = (u: number, v: number) => {
-          if (sprite && st.eyes.ok && (look !== mood || m > 0.3)) {
-            for (const [side, ex, ey] of [[0, st.eyes.l, st.eyes.ly], [1, st.eyes.r, st.eyes.ry]] as const) {
-              const rows = sprite[side]
-              const a = u - Math.round(ex - 2)
-              const b = v - Math.round(ey - (rows.length - 1) / 2)
-              if (b >= 0 && b < rows.length && rows[b][a] === "x") return true
-            }
-            return false
-          }
-          if (face(u, v) <= 18) return false
-          // Lids: half shut when whispering, drooping as it gets sleepy.
-          const lid = Math.max(mood === "whisper" && m > 0.3 ? 0.5 : 0, st.sleep * 0.85)
-          if (!lid || !st.eyes.ok) return true
-          const ey = u < bc / 2 ? st.eyes.ly : st.eyes.ry
-          const h = Math.max(1, ey - st.eyes.top)
-          return v >= ey - h + lid * 2 * h
-        }
-        // Eyes are hard holes, framed by one ring of solid dots so dither never eats them.
-        if (eyeHole(sx, sy)) return 0
-        // Angry brows: two holes slanting down toward the nose, just above the eyes.
-        if (mood === "angry" && st.eyes.ok && m > 0.3) {
-          const by = st.eyes.top - 1.4
-          for (const [ex, dir] of [[st.eyes.l, 1], [st.eyes.r, -1]] as const) {
-            const u = (sx - ex) * dir
-            if (u > -2.2 && u < 1.8 && Math.abs(sy - (by + u * 0.5)) < 0.75) return 0
-          }
-        }
-        if (eyeHole(sx - 1, sy) || eyeHole(sx + 1, sy) || eyeHole(sx, sy - 1) || eyeHole(sx, sy + 1)) return 1
-        // A solid one-dot outline keeps the silhouette crisp where the shadow side thins out.
-        if (al(sx - 1, sy) < 128 || al(sx + 1, sy) < 128 || al(sx, sy - 1) < 128 || al(sx, sy + 1) < 128) return 1
-        // Shading becomes dot density: lit side near solid, shadow side never below ~half, so the form stays one mass.
-        const lum = (0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]) / 255
-        const v = 0.45 + 0.55 * clamp((lum - 0.18) * 1.7) ** 1.4
-        // Whispering thins the body out: it gets quieter, like you.
-        return mood === "whisper" ? v * (1 - 0.3 * m) : v
-      }
-    }
-    // Zzz: small pixel Zs drifting up and to the right while it sleeps.
-    for (const z of st.zeds) {
-      const age = (t - z) / 2.4
-      const u = x - Math.round(pc + bc * 0.72 + age * 3)
-      const v = y - Math.round(pc + bc * 0.3 - age * (bc * 0.45 + pc))
-      if (u >= 0 && u < 4 && v >= 0 && v < 4 && ZED[v][u] === "x") return Math.sin(age * Math.PI) ** 0.6
-    }
-    // The paste echo: the silhouette grown by 1 to 3.5 cells, drawn as a 2-cell band, fading over 0.7 s.
-    const age = (t - st.echo) / 0.7
-    if (age < 0 || age >= 1 || reduce.current || x - pc > bc + 1) return 0
-    const off = 1 + age * 2.5
-    return r > 0.01 && alpha((r - off) / r) > 90 && alpha((r - off + 2) / r) <= 90 ? (1 - age) ** 1.2 : 0
+    if (x === 0 && y === 0)
+      updateBot(st, { level, burst, reactive, reduce: reduce.current, words: wordsRef.current, life: life.current, src: src.current, setMood, bc: Math.round(size / cell), pc: pad / cell })
+    return botCell(st, x, y, reactive, reduce.current)
   }
   const moodTone: Partial<Record<VoiceMood, Tone>> = { angry: "ember", praise: "blush", whisper: "dim" }
   const shown: VoiceMood = feel === "love" ? "praise" : mood
@@ -480,7 +635,7 @@ export function DitherBot({
         turn={0.35}
         jumpEvery={0}
         interactive={false}
-        pose={shown !== "neutral" || feel || sleep > 0 ? { yaw: 0, pitch: 0, roll: 0 } : undefined}
+        pose={shown !== "neutral" || feel || sleep > 0 || thinking ? { yaw: 0, pitch: 0, roll: 0 } : undefined}
         highlight={1.6}
         shadow={0.9}
         theme="dark"

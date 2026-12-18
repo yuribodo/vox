@@ -32,7 +32,7 @@ between dictations and exits after 10 idle minutes.
 | X11 paste helper | `scripts/paste-x11.py` | Reactivate the captured window, paste without Enter, and restore clipboard content |
 | History store | `scripts/vox_history.py` | Private, locked transcript history: append, list, delete, clear |
 | History window | `scripts/vox-history-window.py` | Search, paste, copy, and delete history entries |
-| Desktop bridge | `desktop/bridge` (own Go module) | Read runtime state, level, history, microphones and settings for the desktop UI; act only through the controller and helpers above |
+| Desktop bridge | `desktop/bridge` (own Go module) | Read runtime state, level, live words, history, microphones, settings and the dictionary for the desktop UI; act only through the controller and helpers above |
 | Shortcut installer | `scripts/install-desktop-shortcut.py` | Manage Cinnamon GSettings bindings idempotently |
 
 ## Desktop dictation path
@@ -59,6 +59,28 @@ between dictations and exits after 10 idle minutes.
 Flow Bar reads only a small tail of the growing file and calculates an RMS
 level. The meter therefore reflects real microphone input rather than a
 decorative animation.
+
+When the warm whisper-server is ready, the supervisor also publishes live
+partial transcripts for the overlay. Every 800 ms, while `toggle.Active` sees
+the recorder process still running, it sends the last 15 seconds of the
+growing WAV (at least 0.5 s) to whisper-server with greedy decoding, no
+temperature fallback, and a 5 second timeout, and
+atomically replaces `desktop-partial.json` (`0600`) with
+`{"started_at", "text"}`; `started_at` matches `recording.json`, so a reader
+can ignore an earlier take. Passes run one at a time and a tick that falls
+during a pass is dropped. The file is deleted as soon as the recorder stops,
+on cancel, and when the supervisor exits. Without the warm server there are
+no partials. The overlay marks the last two words tentative.
+
+Partials never feed the pasted text: the second press runs the normal
+transcription on the whole WAV. Latency budget: whisper-server decodes one
+request at a time, so a partial pass already running when the recorder stops
+delays the final transcription by at most that one greedy pass over at most
+15 seconds of audio (whisper-server aborts it when the 5 second timeout closes
+the connection), and by nothing once the recorder is gone, because no new
+pass starts then.
+GPU and CPU contention is likewise one bounded request at a time, and only
+while recording.
 
 The overlay uses a GTK notification window that:
 
@@ -210,6 +232,7 @@ The default runtime root is `${XDG_RUNTIME_DIR}/vox`. If
 | `desktop-source.json` | Explicit PipeWire node ID, name, and display label | Last selected source |
 | `desktop-transcript.txt` | Exact text awaiting desktop paste | Deleted after successful paste, unless the history append failed |
 | `.desktop-paste-last.*` | Newest history text being pasted by `--paste-last` | Deleted when that command exits |
+| `desktop-partial.json` | Live partial transcript (`started_at`, `text`) from the warm supervisor | Deleted when the recorder stops |
 | `desktop-status.json` | Flow Bar state and friendly message | Last desktop state |
 | `desktop-command.log` | Technical CLI/paste detail | Replaced each shortcut command |
 | `desktop-overlay.log` | GTK startup/runtime diagnostics | Appended across sessions |
@@ -254,8 +277,9 @@ Unlike the runtime directory, this file persists across reboots.
 
 `desktop/bridge` is a separate Go module, so the root module and CI never need
 the desktop toolkit. It polls the runtime files about 30 times a second and
-emits `state`, `level`, `history`, `config`, and `mic` events for the UI. Its
-only runtime file is `desktop-app.lock` (below); otherwise:
+emits `state`, `level`, `live`, `history`, `config`, `dictionary`, and `mic`
+events for the UI. Its only runtime file is `desktop-app.lock` (below);
+otherwise:
 
 - toggle, paste-last, cancel, and microphone changes run
   `vox-desktop-toggle.sh` (no flag, `--paste-last`, `--cancel`,
@@ -270,6 +294,21 @@ only runtime file is `desktop-app.lock` (below); otherwise:
   others, never one found through `PATH`;
 - the level is the RMS of the last 4 KiB of the WAV named in `recording.json`,
   read only inside the runtime directory, as the Flow Bar computes it;
+- live words are the text of `desktop-partial.json`, read only while its
+  `started_at` equals the `started_at` of `recording.json` and the file is
+  the user's own and not writable by others. They stay on screen while the
+  take is transcribed and clear after it; the pasted text never comes from
+  them;
+- the dictionary is `vocabulary.txt` and `replacements.txt` in
+  `polish.ConfigDir()`, read as the engine reads them (every non-blank
+  vocabulary line is a prompt phrase; replacements are `polish.ParseRules`
+  lines). Adding or removing a word or rule rewrites only the matching lines,
+  keeps comments and lines it does not understand, refuses what the
+  Dictionary screen refuses (empty parts, `=>` in or `#` before the heard
+  phrase, a second rule for the same phrase, a word already there), refuses a
+  file larger than the engine reads (16 KiB vocabulary, 64 KiB replacements),
+  and, like the env file, a file that is not the user's or is writable by
+  others or a symlink. Writes are atomic `0600` renames;
 - settings are `VOX_*` lines in `~/.config/vox/env`, parsed like
   `load_vox_env`. A write replaces one key, keeps every other line, and
   renames a `0600` temporary file over the original. It refuses a file the
@@ -297,6 +336,18 @@ Without `VOX_UI=app` the Flow Bar always starts. The shortcut installer's
 `${XDG_CONFIG_HOME:-~/.config}/autostart`; `--remove` deletes it. The
 frontend picks its engine at load: `src/vox/engine.ts` inside the app, the
 in-browser simulation (`src/vox/demo.ts`) anywhere else or with `?demo`.
+
+Dictating from a button inside the app must not paste into the app: the
+controller captures whatever window is active at the start. So a take started
+from the app (Dictate, the command palette, `Ctrl+Shift+V`) while one of the
+app's windows is active (`xdotool getactivewindow getwindowpid` names the
+app's process) first hides the main window, then waits up to one second for
+the window manager to activate another window, which becomes the captured
+destination. If none becomes active, the take does not start. Stopping a take
+from the app needs nothing: the destination was fixed at the start. The one
+exception is setup's practice step, which starts takes with the main window
+active on purpose so the text lands in its own practice field. `Super+V`
+always dictates into the window that has focus.
 
 ## ASR boundary
 

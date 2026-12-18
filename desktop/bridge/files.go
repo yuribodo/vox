@@ -196,9 +196,12 @@ func writeEnv(path, key string, value *string) error {
 		return err
 	}
 
-	content := setEnvLine(string(data), key, value)
+	return writePrivate(path, setEnvLine(string(data), key, value))
+}
 
-	temp, err := os.CreateTemp(dir, ".env.*") // created 0600
+// writePrivate replaces path atomically with a 0600 file holding content.
+func writePrivate(path, content string) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*") // created 0600
 	if err != nil {
 		return err
 	}

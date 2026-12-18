@@ -3,14 +3,14 @@ import { test } from "node:test"
 import { EngineVox, UNDO_MS } from "./engine.ts"
 import type { Transcript } from "./types.ts"
 
-const take = (id: string): Transcript => ({ id, at: "2026-01-01T00:00:00+00:00", app: "", mode: "raw", mic: "", seconds: 0, segments: [{ k: "keep", t: id }] })
+const take = (id: string): Transcript => ({ id, at: "2026-01-01T00:00:00+00:00", app: "", mic: "", seconds: 0, segments: [{ k: "keep", t: id }] })
 
 async function fake(snapshot: object = {}) {
   const calls: unknown[][] = []
   const listeners = new Map<string, (data: never) => void>()
   const vox = await EngineVox.connect({
     call: async (method, ...args) => {
-      if (method === "Snapshot") return { state: "idle", startedAt: 0, micId: "", mics: null, history: null, config: null, ...snapshot }
+      if (method === "Snapshot") return { state: "idle", startedAt: 0, micId: "", mics: null, history: null, config: null, vocabulary: null, replacements: null, live: "", ...snapshot }
       calls.push([method, ...args])
     },
     on: (event, listener) => listeners.set(event, listener),
@@ -77,4 +77,44 @@ test("engine: a paste shows the newest transcript; level only while listening", 
   assert.equal(vox.get().last?.id, "a")
   emit("state", { state: "error", startedAt: 10, error: "No speech" })
   assert.equal(vox.get().error, "No speech")
+})
+
+test("engine: the dictionary comes from the files, newest first; edits go to the bridge", async () => {
+  const { vox, calls, emit } = await fake({ vocabulary: ["PipeWire", "xdotool"], replacements: [{ heard: "way land", wanted: "Wayland" }] })
+  assert.deepEqual(vox.get().vocabulary, ["xdotool", "PipeWire"])
+  assert.deepEqual(vox.get().replacements, [{ heard: "way land", wanted: "Wayland" }])
+  vox.addWord("Cinnamon")
+  vox.removeWord("PipeWire")
+  vox.restoreWord("PipeWire", 1)
+  vox.addReplacement({ heard: "git hub", wanted: "GitHub" })
+  vox.removeReplacement("way land")
+  vox.restoreReplacement({ heard: "way land", wanted: "Wayland" }, 0)
+  assert.deepEqual(calls, [
+    ["AddWord", "Cinnamon"],
+    ["RemoveWord", "PipeWire"],
+    ["AddWord", "PipeWire"],
+    ["AddReplacement", "git hub", "GitHub"],
+    ["RemoveReplacement", "way land"],
+    ["AddReplacement", "way land", "Wayland"],
+  ])
+  emit("dictionary", { vocabulary: null, replacements: null })
+  assert.deepEqual([vox.get().vocabulary, vox.get().replacements], [[], []])
+})
+
+test("engine: live words are the partial text, all shown", async () => {
+  const { vox, emit } = await fake({ live: "hello" })
+  assert.deepEqual(vox.get().live, { segments: [{ k: "keep", t: "hello" }], shown: 1 })
+  emit("live", "hello there  friend ")
+  assert.equal(vox.get().live?.shown, 3)
+  emit("live", "")
+  assert.equal(vox.get().live, undefined)
+})
+
+test("engine: dictating pastes elsewhere, except during setup practice", async () => {
+  const { vox, calls } = await fake()
+  vox.toggle()
+  vox.setPractice(true)
+  vox.toggle()
+  vox.setPractice(false)
+  assert.deepEqual(calls, [["Toggle", false], ["Toggle", true]])
 })
