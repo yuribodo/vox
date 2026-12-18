@@ -211,6 +211,36 @@ The installer and remover are idempotent. They manage only the four Vox custom
 keybindings, and the installer refuses to replace another custom shortcut
 using the same keys.
 
+### Desktop app (preview)
+
+The desktop app is a main window (history, dictionary, settings, setup) and an
+overlay that appears at the bottom of the screen while you dictate. It reads
+the same runtime files and runs the same controller as the shortcuts, so
+`Super+V` keeps working whether or not the app is open. It needs Node.js 24
+with npm and WebKitGTK 4.1 (`sudo pacman -S --needed nodejs npm webkit2gtk-4.1`).
+
+```bash
+make desktop     # builds ./vox-desktop in the checkout
+./vox-desktop
+```
+
+- Keep `vox-desktop` in the checkout: it runs the scripts next to it.
+- Closing the window keeps the app and the overlay running. Open it again from
+  the tray icon, or run `./vox-desktop` again: a second start only reopens the
+  window, so you can bind that command to a Cinnamon custom shortcut. Quit
+  from the tray menu.
+- The overlay never takes focus and lets every click through to the window
+  underneath. By default the GTK Flow Bar still appears next to it. Add
+  `VOX_UI=app` to `~/.config/vox/env` to show only the app overlay; whenever
+  the app is not running, the shortcuts fall back to the Flow Bar.
+- To start the app with your session, run
+  `./scripts/install-desktop-shortcut.py --autostart` after `make desktop`.
+  `make remove-desktop-shortcut` removes that entry too.
+
+To work on the interface without the engine, run `npm run dev` in
+`desktop/frontend`: in a browser it runs on a simulation. In the app, adding
+`?demo` to a page URL does the same.
+
 ## What happens during a dictation
 
 ```mermaid
@@ -490,6 +520,7 @@ notice and keeps using the one-shot binaries.
 | `VOX_WARM_IDLE` | `10` | Minutes without dictation before the warm servers exit |
 | `VOX_TELEMETRY` | off | `otlp` or `console` turns on OpenTelemetry traces; see [Telemetry](docs/telemetry.md) |
 | `VOX_TELEMETRY_CAPTURE_CONTENT` | off | `true` adds transcript text and the destination window to those traces |
+| `VOX_UI` | Flow Bar | `app` shows the desktop app overlay instead of the GTK Flow Bar while `vox-desktop` runs; see [Desktop app](#desktop-app-preview) |
 
 The desktop shortcut also reads `VOX_` variables from `~/.config/vox/env`, one
 `NAME=value` per line, on every press: Cinnamon starts shortcuts with the

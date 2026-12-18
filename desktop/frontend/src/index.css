@@ -1,0 +1,140 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist-mono";
+@import "@fontsource/zilla-slab/500.css";
+@import "@fontsource/zilla-slab/600.css";
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/*
+ * Roles, not colours. Light is Notebook's paper; dark is Command's night.
+ * moss = the one action colour · mark = what Vox changed · rec = mic is live, nothing else.
+ */
+:root {
+  --bg: #f6f4ee;
+  --side: #efece4;
+  --surface: #fbfaf6;
+  --raised: #ffffff;
+  --line: #e4e0d5;
+  --line-strong: #d4cfc2;
+  --ink: #1c1c19;
+  --ink-2: #4a4842;
+  --muted: #6b685f;
+  --faint: #8f8a7e;
+  --moss: #2f5d46;
+  --moss-ink: #ffffff;
+  --moss-soft: #e3ece5;
+  --mark: #e4f58a;
+  --mark-ink: #1c1c19;
+  --struck: #7d786c;
+  --rec: #e5484d;
+  --danger: #c2362f;
+  --focus: #2f5d46;
+  --kbd-bg: #ffffff;
+  --kbd-line: #d4cfc2;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #0b0c0e;
+  --side: #08090a;
+  --surface: #111215;
+  --raised: #17181b;
+  --line: #222428;
+  --line-strong: #2e3035;
+  --ink: #ededef;
+  --ink-2: #c4c6cb;
+  --muted: #8a8f98;
+  --faint: #70757e;
+  --moss: #86c9a0;
+  --moss-ink: #0b0c0e;
+  --moss-soft: #16241c;
+  --mark: rgb(228 245 138 / 0.2);
+  --mark-ink: #f0f7c4;
+  --struck: #7f848d;
+  --rec: #ff5a4f;
+  --danger: #ff7a70;
+  --focus: #86c9a0;
+  --kbd-bg: #1d1f23;
+  --kbd-line: #33363c;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-side: var(--side);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-moss: var(--moss);
+  --color-moss-ink: var(--moss-ink);
+  --color-moss-soft: var(--moss-soft);
+  --color-mark: var(--mark);
+  --color-mark-ink: var(--mark-ink);
+  --color-struck: var(--struck);
+  --color-rec: var(--rec);
+  --color-danger: var(--danger);
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-slab: "Zilla Slab", "Rockwell", Georgia, serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Headings use Inter's display optical size, as Linear does. */
+h1,
+h2,
+h3 {
+  font-optical-sizing: auto;
+  font-variation-settings: "opsz" 32;
+  letter-spacing: -0.015em;
+}
+
+/* In the base layer so a component's outline-none (utilities layer) can opt out and show its own focus style. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+}
+
+::selection {
+  background: var(--mark);
+  color: var(--mark-ink);
+}
+
+html.overlay,
+html.overlay body {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

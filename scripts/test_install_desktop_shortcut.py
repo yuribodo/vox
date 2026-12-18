@@ -84,6 +84,9 @@ class ShortcutReinstallTest(unittest.TestCase):
             return settings
 
         gio.Settings.new_with_path.side_effect = settings_for
+        config_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(config_dir.cleanup)
+        autostart = Path(config_dir.name) / "autostart" / "vox-desktop.desktop"
 
         def run_cli(script, *args):
             stderr = io.StringIO()
@@ -92,7 +95,9 @@ class ShortcutReinstallTest(unittest.TestCase):
                     "gi": mock.Mock(),
                     "gi.repository": mock.Mock(Gio=gio),
                 }),
-                mock.patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "X-Cinnamon"}),
+                mock.patch.dict(os.environ, {
+                    "XDG_CURRENT_DESKTOP": "X-Cinnamon", "XDG_CONFIG_HOME": config_dir.name,
+                }),
                 mock.patch.object(sys, "argv", [str(script), *args]),
                 redirect_stdout(io.StringIO()),
                 redirect_stderr(stderr),
@@ -150,6 +155,35 @@ class ShortcutReinstallTest(unittest.TestCase):
 
             self.assertEqual(run_cli(script), (0, ""))
             check_registration(wrapper)
+            self.assertFalse(autostart.exists())
+
+            # Opt-in autostart needs the built app, and removal cleans it up.
+            exit_code, stderr = run_cli(script, "--autostart")
+            self.assertEqual(exit_code, 1)
+            self.assertIn("make desktop", stderr)
+            self.assertFalse(autostart.exists())
+            app = new_root / "vox-desktop"
+            app.touch(mode=0o700)
+            self.assertEqual(run_cli(script, "--autostart"), (0, ""))
+            check_registration(wrapper)
+            self.assertIn(f'Exec="{app}"\n', autostart.read_text())
+            self.assertEqual(run_cli(script, "--remove"), (0, ""))
+            self.assertFalse(autostart.exists())
+            self.assertEqual(ids, ["my-editor"])
+
+
+class DesktopExecTest(unittest.TestCase):
+    def test_quotes_and_escapes_for_desktop_entries(self) -> None:
+        self.assertEqual(installer.desktop_exec(Path("/opt/vox/vox-desktop")), '"/opt/vox/vox-desktop"')
+        # Exec quoting escapes " ` $ \; string escaping then doubles each backslash.
+        self.assertEqual(
+            installer.desktop_exec(Path('/home/a b/$x"`\\100%/vox-desktop')),
+            '"/home/a b/\\\\$x\\\\"\\\\`\\\\\\\\100%%/vox-desktop"',
+        )
+
+    def test_rejects_control_characters(self) -> None:
+        with self.assertRaises(RuntimeError):
+            installer.desktop_exec(Path("/home/a\nb/vox-desktop"))
 
 
 if __name__ == "__main__":

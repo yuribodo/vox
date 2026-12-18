@@ -129,6 +129,13 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual([e["text"] for e in vox_history.list_entries(self.env)], ["novo", "manter"])
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
 
+    def test_get_by_id(self) -> None:
+        vox_history.append("primeiro", self.env)
+        vox_history.append("segundo", self.env)
+        target = vox_history.list_entries(self.env)[1]["id"]
+        self.assertEqual(vox_history.get(target, self.env), "primeiro")
+        self.assertIsNone(vox_history.get("0" * 32, self.env))
+
     def test_delete_missing_history(self) -> None:
         self.assertFalse(vox_history.delete("nada", self.env))
         self.assertFalse(self.path.parent.exists())

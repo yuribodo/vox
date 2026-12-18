@@ -11,6 +11,7 @@ artifacts/benchmark-results.json
 
 # Build output
 /vox
+/vox-desktop
 /bin/
 /site/.next/
 /site/node_modules/

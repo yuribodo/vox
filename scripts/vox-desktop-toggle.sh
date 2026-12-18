@@ -28,6 +28,7 @@ readonly source_file="${runtime_root}/desktop-source.json"
 readonly transcript_file="${runtime_root}/desktop-transcript.txt"
 readonly command_log="${runtime_root}/desktop-command.log"
 readonly overlay_log="${runtime_root}/desktop-overlay.log"
+readonly app_lock="${runtime_root}/desktop-app.lock"
 
 if [[ -L "$runtime_root" ]]; then
   printf 'vox: refusing symlink runtime directory: %s\n' "$runtime_root" >&2
@@ -90,7 +91,20 @@ capture_default_source() {
   write_source "$source_json"
 }
 
+# vox-desktop holds this lock while it runs. Only a busy lock (exit 75) counts:
+# a missing or unreadable file must not hide the Flow Bar.
+app_running() {
+  local status=0
+  [[ -f "$app_lock" && ! -L "$app_lock" ]] || return 1
+  flock -n -E 75 8 8<"$app_lock" 2>/dev/null || status=$?
+  [[ "$status" -eq 75 ]]
+}
+
 launch_overlay() {
+  # With VOX_UI=app the app's overlay shows the state; without it, the Flow Bar.
+  if [[ "${VOX_UI:-}" == "app" ]] && app_running; then
+    return 0
+  fi
   setsid -f python3 "$overlay_script" --runtime-dir "$runtime_root" 9>&- >>"$overlay_log" 2>&1
 }
 
@@ -171,6 +185,18 @@ select_source() {
   write_status "recording" "Super + V para concluir"
 }
 
+cancel_recording() {
+  [[ -f "$state_file" ]] || return 0
+  if ! (exec 9>&-; cd "$project_root" && "$vox_binary" cancel) >>"$command_log" 2>&1; then
+    write_status "error" "Não consegui cancelar a gravação"
+    return 1
+  fi
+  rm -f -- "$target_file"
+  # idle closes the Flow Bar.
+  write_status "idle" "Gravação descartada"
+}
+
+# paste_last [ID]: the newest transcript, or the history entry with that id.
 paste_last() {
   local window_id last_file status=0
   # A recording owns the Flow Bar; an error status here would hide it mid-dictation.
@@ -184,7 +210,11 @@ paste_last() {
   last_file="$(mktemp "${runtime_root}/.desktop-paste-last.XXXXXX")"
   # Expanded now because last_file is local; also runs on an early set -e exit.
   trap "rm -f -- '$last_file'" EXIT
-  python3 "$history_script" last >"$last_file" 2>>"$command_log" || status=$?
+  if [[ $# -eq 1 ]]; then
+    python3 "$history_script" get "$1" >"$last_file" 2>>"$command_log" || status=$?
+  else
+    python3 "$history_script" last >"$last_file" 2>>"$command_log" || status=$?
+  fi
   if [[ "$status" -eq 0 ]] &&
     python3 "$paste_script" --window-id "$window_id" <"$last_file" 2>>"$command_log"; then
     write_status "done" "Texto inserido sem enviar"
@@ -221,8 +251,9 @@ if [[ "${1:-}" == "--history" ]]; then
 fi
 
 if [[ "${1:-}" == "--paste-last" ]]; then
-  [[ $# -eq 1 ]] || exit 2
-  paste_last
+  [[ $# -eq 1 || ( $# -eq 2 && "$2" =~ ^[0-9a-f]{32}$ ) ]] || exit 2
+  shift
+  paste_last "$@"
   exit $?
 fi
 
@@ -230,6 +261,12 @@ if [[ ! -x "$vox_binary" ]]; then
   write_status "error" "Compile o Vox primeiro: make build"
   launch_overlay
   exit 1
+fi
+
+if [[ "${1:-}" == "--cancel" ]]; then
+  [[ $# -eq 1 ]] || exit 2
+  cancel_recording
+  exit $?
 fi
 
 if [[ "${1:-}" == "--select-source" ]]; then
