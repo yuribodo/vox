@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -285,5 +286,140 @@ func TestMicsAndActions(t *testing.T) {
 	write(t, filepath.Join(runtime, "desktop-source.json"), `{}`)
 	if got := collect(b)[EventMic]; len(got) != 1 {
 		t.Fatalf("mic events = %v", got)
+	}
+}
+
+func TestDictionaryEditsKeepOtherLines(t *testing.T) {
+	needPython(t)
+	scripts, _ := fakeEngine(t)
+	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "vox")
+	must(t, os.MkdirAll(dir, 0o700))
+	write(t, filepath.Join(dir, "vocabulary.txt"), "PipeWire\n\n  whisper.cpp  \n")
+	write(t, filepath.Join(dir, "replacements.txt"), "# mine\nwire  plumber => WirePlumber\nbroken line\n")
+	b := New(scripts)
+	d := b.Snapshot().Dictionary
+	if !slices.Equal(d.Vocabulary, []string{"PipeWire", "whisper.cpp"}) || !slices.Equal(d.Replacements, []Replacement{{"wire plumber", "WirePlumber"}}) {
+		t.Fatalf("dictionary = %+v", d)
+	}
+
+	must(t, b.AddWord("  x  dotool "))
+	must(t, b.RemoveWord("PipeWire"))
+	must(t, b.AddReplacement(" way  land ", " Wayland "))
+	must(t, b.AddReplacement("arrow", "=>"))
+	must(t, b.RemoveReplacement("wire plumber"))
+	for path, want := range map[string]string{
+		"vocabulary.txt":   "\n  whisper.cpp  \nx dotool\n",
+		"replacements.txt": "# mine\nbroken line\nway land => Wayland\narrow => =>\n",
+	} {
+		data, err := os.ReadFile(filepath.Join(dir, path))
+		must(t, err)
+		if string(data) != want {
+			t.Fatalf("%s =\n%q\nwant\n%q", path, data, want)
+		}
+		if info, err := os.Stat(filepath.Join(dir, path)); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s mode: %v %v", path, info.Mode(), err)
+		}
+	}
+	events := collect(b)
+	if len(events[EventDictionary]) != 1 {
+		t.Fatalf("dictionary events = %v", events[EventDictionary])
+	}
+	d = b.Snapshot().Dictionary
+	if !slices.Equal(d.Vocabulary, []string{"whisper.cpp", "x dotool"}) || !slices.Equal(d.Replacements, []Replacement{{"way land", "Wayland"}, {"arrow", "=>"}}) {
+		t.Fatalf("dictionary after edits = %+v", d)
+	}
+
+	// The same refusals as replacementProblem and the Dictionary screen.
+	for _, bad := range [][2]string{{"", "x"}, {"x", " "}, {"a => b", "c"}, {"#hash", "hash"}, {"Way Land", "x"}, {"x", "a\nb"}} {
+		if err := b.AddReplacement(bad[0], bad[1]); err == nil {
+			t.Fatalf("AddReplacement(%q, %q) accepted", bad[0], bad[1])
+		}
+	}
+	for _, bad := range []string{" ", "WHISPER.CPP"} {
+		if err := b.AddWord(bad); err == nil {
+			t.Fatalf("AddWord(%q) accepted", bad)
+		}
+	}
+	write(t, filepath.Join(dir, "vocabulary.txt"), strings.Repeat("x", vocabularyLimit))
+	if err := b.AddWord("more"); err == nil {
+		t.Fatal("vocabulary grew past what the engine reads")
+	}
+}
+
+func TestDictionaryRefusesUnsafeFile(t *testing.T) {
+	needPython(t)
+	scripts, _ := fakeEngine(t)
+	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "vox")
+	must(t, os.MkdirAll(dir, 0o700))
+	path := filepath.Join(dir, "replacements.txt")
+	write(t, path, "a => b\n")
+	must(t, os.Chmod(path, 0o666))
+	b := New(scripts)
+	if got := b.Snapshot().Replacements; len(got) != 0 {
+		t.Fatalf("world-writable replacements were read: %v", got)
+	}
+	if err := b.AddReplacement("c", "d"); err == nil {
+		t.Fatal("world-writable replacements file was rewritten as a trusted one")
+	}
+	must(t, os.Symlink(path, filepath.Join(dir, "vocabulary.txt")))
+	if err := b.AddWord("w"); err == nil {
+		t.Fatal("symlinked vocabulary file was followed")
+	}
+}
+
+func TestLiveWordsOnlyForThisTake(t *testing.T) {
+	needPython(t)
+	scripts, runtime := fakeEngine(t)
+	b := New(scripts)
+	write(t, filepath.Join(runtime, "recording.json"), `{"audio_path":"`+runtime+`/r.wav","started_at":"2026-12-17T10:00:00.5Z"}`)
+	partial := filepath.Join(runtime, "desktop-partial.json")
+	write(t, partial, `{"started_at":"2026-12-17T09:00:00Z","text":"an earlier take"}`)
+	if got := collect(b)[EventLive]; len(got) != 0 {
+		t.Fatalf("earlier take's words emitted: %v", got)
+	}
+	write(t, partial, `{"started_at":"2026-12-17T10:00:00.500000000Z","text":"hello there"}`)
+	if got := collect(b)[EventLive]; len(got) != 1 || got[0] != "hello there" {
+		t.Fatalf("live events = %v", got)
+	}
+	// Stopped: the supervisor removes the partial, the words stay while transcribing.
+	os.Remove(partial)
+	os.Remove(filepath.Join(runtime, "recording.json"))
+	write(t, filepath.Join(runtime, "desktop-status.json"), `{"state":"processing","updated_at":"`+time.Now().Format(time.RFC3339)+`"}`)
+	if got := collect(b)[EventLive]; len(got) != 0 || b.Snapshot().Live != "hello there" {
+		t.Fatalf("transcribing live = %v %q", got, b.Snapshot().Live)
+	}
+	write(t, filepath.Join(runtime, "desktop-status.json"), `{"state":"done","updated_at":"`+time.Now().Format(time.RFC3339)+`"}`)
+	if got := collect(b)[EventLive]; len(got) != 1 || got[0] != "" {
+		t.Fatalf("pasted live events = %v", got)
+	}
+}
+
+func TestToggleAwayHidesTheAppFirst(t *testing.T) {
+	needPython(t)
+	scripts, _ := fakeEngine(t)
+	b := New(scripts)
+	args := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "controller-args")
+	active := os.Getpid()
+	b.activeWindowPID = func() int { return active }
+	hidden := 0
+	must(t, b.ToggleAway(func() { hidden++; active = 1 }))
+	if _, err := os.Stat(args); hidden != 1 || err != nil {
+		t.Fatalf("hidden %d times, controller: %v", hidden, err)
+	}
+
+	// Another app active: nothing to hide.
+	must(t, b.ToggleAway(func() { hidden++ }))
+	if hidden != 1 {
+		t.Fatal("hid the app while another window was active")
+	}
+
+	// Nothing else to activate: no take that would paste into the app.
+	os.Remove(args)
+	active = os.Getpid()
+	if err := b.ToggleAway(func() {}); err == nil {
+		t.Fatal("started a take with the app still active")
+	}
+	if _, err := os.Stat(args); err == nil {
+		t.Fatal("controller ran")
 	}
 }

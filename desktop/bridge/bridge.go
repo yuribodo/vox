@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -51,6 +52,11 @@ const (
 	EventHistory = "history" // Data: []Transcript, newest first
 	EventConfig  = "config"  // Data: map[string]string, the VOX_* keys of ~/.config/vox/env
 	EventMic     = "mic"     // Data: MicEvent
+	// Data: Dictionary, the vocabulary and replacements files
+	EventDictionary = "dictionary"
+	// Data: string, what the warm whisper-server has heard of this take so
+	// far (desktop-partial.json); kept while transcribing, "" otherwise
+	EventLive = "live"
 )
 
 type Event struct {
@@ -80,13 +86,12 @@ type Segment struct {
 }
 
 // Transcript has the shape of Transcript in types.ts. vox_history.py stores
-// only id, timestamp and text, so App, Mic and Seconds are empty, Mode is
-// "raw" and Segments is the whole text kept.
+// only id, timestamp and text, so App, Mic and Seconds are empty and
+// Segments is the whole text kept.
 type Transcript struct {
 	ID       string    `json:"id"`
 	At       string    `json:"at"`
 	App      string    `json:"app"`
-	Mode     string    `json:"mode"`
 	Mic      string    `json:"mic"`
 	Seconds  int       `json:"seconds"`
 	Segments []Segment `json:"segments"`
@@ -97,8 +102,10 @@ type Transcript struct {
 type Snapshot struct {
 	StateEvent
 	MicEvent
+	Dictionary
 	History []Transcript      `json:"history"`
 	Config  map[string]string `json:"config"`
+	Live    string            `json:"live"`
 }
 
 // A done or error status is shown this long, then the UI is idle again.
@@ -113,15 +120,17 @@ type Bridge struct {
 	snap  Snapshot
 	level float64
 
-	envMu sync.Mutex // serializes SetConfig/UnsetConfig
+	writeMu sync.Mutex // serializes writes to the env and dictionary files
 
-	envStamp, historyStamp, sourceStamp stamp
+	envStamp, historyStamp, sourceStamp, vocabularyStamp, replacementsStamp stamp
+
+	activeWindowPID func() int // the process owning the active X11 window, 0 if unknown
 }
 
 // New reads the current engine state. scriptsDir is the repository's scripts
 // directory.
 func New(scriptsDir string) *Bridge {
-	b := &Bridge{scripts: scriptsDir, runtimeDir: runtimeDir(), now: time.Now}
+	b := &Bridge{scripts: scriptsDir, runtimeDir: runtimeDir(), now: time.Now, activeWindowPID: activeWindowPID}
 	b.poll(context.Background(), func(Event) {}) // the first poll only fills the snapshot; nobody listens yet
 	return b
 }
@@ -149,6 +158,35 @@ func (b *Bridge) Run(ctx context.Context, emit func(Event)) {
 // Toggle starts or finishes a dictation, as the Super+V shortcut does. The
 // controller pastes into the window that is active when recording starts.
 func (b *Bridge) Toggle() error { return b.controller() }
+
+// ToggleAway is Toggle for a press inside the app. A dictation started
+// while one of the app's own windows is active would paste into it, so
+// hide (the main window) goes first and the take starts only once another
+// window is active, which then receives the text.
+func (b *Bridge) ToggleAway(hide func()) error {
+	if s := b.Snapshot().State; s != Listening && s != Transcribing && b.activeWindowPID() == os.Getpid() {
+		hide()
+		for deadline := time.Now().Add(time.Second); b.activeWindowPID() == os.Getpid(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				return errors.New("no other window to dictate into")
+			}
+		}
+	}
+	return b.controller()
+}
+
+// activeWindowPID asks xdotool, which the controller already uses to capture
+// the destination, for the process of the active window.
+func activeWindowPID() int {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "xdotool", "getactivewindow", "getwindowpid").Output()
+	if err != nil {
+		return 0
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+	return pid
+}
 
 // PasteLast pastes the newest history entry into the active window.
 func (b *Bridge) PasteLast() error { return b.controller("--paste-last") }
@@ -190,15 +228,15 @@ func (b *Bridge) ClearHistory(ctx context.Context) error {
 // SetConfig writes key=value to ~/.config/vox/env, keeping every other line.
 // The controller reads it on the next press.
 func (b *Bridge) SetConfig(key, value string) error {
-	b.envMu.Lock()
-	defer b.envMu.Unlock()
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
 	return writeEnv(envFile(), key, &value)
 }
 
 // UnsetConfig removes key from ~/.config/vox/env.
 func (b *Bridge) UnsetConfig(key string) error {
-	b.envMu.Lock()
-	defer b.envMu.Unlock()
+	b.writeMu.Lock()
+	defer b.writeMu.Unlock()
 	return writeEnv(envFile(), key, nil)
 }
 
@@ -223,14 +261,32 @@ func (b *Bridge) poll(ctx context.Context, emit func(Event)) {
 		}
 	}
 
-	state, audio := b.readState()
+	vocabulary := b.vocabularyStamp.update(vocabularyFile())
+	if b.replacementsStamp.update(replacementsFile()) || vocabulary {
+		d := readDictionary()
+		b.set(func(s *Snapshot) { s.Dictionary = d })
+		emit(Event{EventDictionary, d})
+	}
+
+	state, rec := b.readState()
 	if state != b.Snapshot().StateEvent {
 		b.set(func(s *Snapshot) { s.StateEvent = state })
 		emit(Event{EventState, state})
 	}
+	live := ""
+	switch state.State {
+	case Listening:
+		live = b.readLive(rec.StartedAt)
+	case Transcribing:
+		live = b.Snapshot().Live // the partial is gone once the recorder stops
+	}
+	if live != b.Snapshot().Live {
+		b.set(func(s *Snapshot) { s.Live = live })
+		emit(Event{EventLive, live})
+	}
 	level := 0.0
 	if state.State == Listening {
-		level = wavLevel(b.runtimeDir, audio)
+		level = wavLevel(b.runtimeDir, rec.AudioPath)
 	}
 	b.mu.Lock()
 	changed := level != 0 || b.level != 0
@@ -259,8 +315,8 @@ type recording struct {
 }
 
 // readState maps desktop-status.json and recording.json to the UI state and
-// returns the WAV being recorded.
-func (b *Bridge) readState() (StateEvent, string) {
+// returns the recording, if any.
+func (b *Bridge) readState() (StateEvent, recording) {
 	var st status
 	readJSON(filepath.Join(b.runtimeDir, "desktop-status.json"), &st)
 	var rec recording
@@ -270,21 +326,36 @@ func (b *Bridge) readState() (StateEvent, string) {
 
 	switch {
 	case st.State == "processing":
-		return StateEvent{State: Transcribing, StartedAt: at.UnixMilli()}, ""
+		return StateEvent{State: Transcribing, StartedAt: at.UnixMilli()}, rec
 	case recorded:
 		// recording.json also covers tmux dictations, which write no status.
 		if !rec.StartedAt.IsZero() {
 			at = rec.StartedAt
 		}
-		return StateEvent{State: Listening, StartedAt: at.UnixMilli()}, rec.AudioPath
+		return StateEvent{State: Listening, StartedAt: at.UnixMilli()}, rec
 	case st.State == "starting":
-		return StateEvent{State: Listening, StartedAt: at.UnixMilli()}, ""
+		return StateEvent{State: Listening, StartedAt: at.UnixMilli()}, rec
 	case st.State == "done" && fresh:
-		return StateEvent{State: Pasted, StartedAt: at.UnixMilli()}, ""
+		return StateEvent{State: Pasted, StartedAt: at.UnixMilli()}, rec
 	case st.State == "error" && fresh:
-		return StateEvent{State: Error, StartedAt: at.UnixMilli(), Error: st.Message}, ""
+		return StateEvent{State: Error, StartedAt: at.UnixMilli(), Error: st.Message}, rec
 	}
-	return StateEvent{State: Idle}, ""
+	return StateEvent{State: Idle}, rec
+}
+
+// readLive returns the text of desktop-partial.json, which the warm
+// supervisor writes 0600 as {"started_at", "text"}, only when it belongs to
+// the take that started at started.
+func (b *Bridge) readLive(started time.Time) string {
+	data, err := readPrivate(filepath.Join(b.runtimeDir, "desktop-partial.json"), 64*1024)
+	var partial struct {
+		StartedAt time.Time `json:"started_at"`
+		Text      string    `json:"text"`
+	}
+	if err != nil || started.IsZero() || json.Unmarshal(data, &partial) != nil || !partial.StartedAt.Equal(started) {
+		return ""
+	}
+	return partial.Text
 }
 
 func (b *Bridge) readHistory(ctx context.Context, path string) ([]Transcript, error) {
@@ -301,7 +372,7 @@ func (b *Bridge) readHistory(ctx context.Context, path string) ([]Transcript, er
 	}
 	for i := len(entries) - 1; i >= 0; i-- { // newest first, like vox_history.py list
 		e := entries[i]
-		history = append(history, Transcript{ID: e.ID, At: e.Timestamp, Mode: "raw", Segments: []Segment{{K: "keep", T: e.Text}}})
+		history = append(history, Transcript{ID: e.ID, At: e.Timestamp, Segments: []Segment{{K: "keep", T: e.Text}}})
 	}
 	return history, nil
 }

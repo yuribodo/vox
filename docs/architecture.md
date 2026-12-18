@@ -32,7 +32,7 @@ between dictations and exits after 10 idle minutes.
 | X11 paste helper | `scripts/paste-x11.py` | Reactivate the captured window, paste without Enter, and restore clipboard content |
 | History store | `scripts/vox_history.py` | Private, locked transcript history: append, list, delete, clear |
 | History window | `scripts/vox-history-window.py` | Search, paste, copy, and delete history entries |
-| Desktop bridge | `desktop/bridge` (own Go module) | Read runtime state, level, history, microphones and settings for the desktop UI; act only through the controller and helpers above |
+| Desktop bridge | `desktop/bridge` (own Go module) | Read runtime state, level, live words, history, microphones, settings and the dictionary for the desktop UI; act only through the controller and helpers above |
 | Shortcut installer | `scripts/install-desktop-shortcut.py` | Manage Cinnamon GSettings bindings idempotently |
 
 ## Desktop dictation path
@@ -275,8 +275,8 @@ Unlike the runtime directory, this file persists across reboots.
 
 `desktop/bridge` is a separate Go module, so the root module and CI never need
 the desktop toolkit. It polls the runtime files about 30 times a second and
-emits `state`, `level`, `history`, `config`, and `mic` events for the UI. It
-writes no runtime state itself:
+emits `state`, `level`, `live`, `history`, `config`, `dictionary`, and `mic`
+events for the UI. It writes no runtime state itself:
 
 - toggle, paste-last, cancel, and microphone changes run
   `vox-desktop-toggle.sh` (no flag, `--paste-last`, `--cancel`,
@@ -291,6 +291,21 @@ writes no runtime state itself:
   others, never one found through `PATH`;
 - the level is the RMS of the last 4 KiB of the WAV named in `recording.json`,
   read only inside the runtime directory, as the Flow Bar computes it;
+- live words are the text of `desktop-partial.json`, read only while its
+  `started_at` equals the `started_at` of `recording.json` and the file is
+  the user's own and not writable by others. They stay on screen while the
+  take is transcribed and clear after it; the pasted text never comes from
+  them;
+- the dictionary is `vocabulary.txt` and `replacements.txt` in
+  `polish.ConfigDir()`, read as the engine reads them (every non-blank
+  vocabulary line is a prompt phrase; replacements are `polish.ParseRules`
+  lines). Adding or removing a word or rule rewrites only the matching lines,
+  keeps comments and lines it does not understand, refuses what the
+  Dictionary screen refuses (empty parts, `=>` in or `#` before the heard
+  phrase, a second rule for the same phrase, a word already there), refuses a
+  file larger than the engine reads (16 KiB vocabulary, 64 KiB replacements),
+  and, like the env file, a file that is not the user's or is writable by
+  others or a symlink. Writes are atomic `0600` renames;
 - settings are `VOX_*` lines in `~/.config/vox/env`, parsed like
   `load_vox_env`. A write replaces one key, keeps every other line, and
   renames a `0600` temporary file over the original. It refuses a file the
@@ -308,6 +323,18 @@ cannot take the keyboard or a click from the captured destination. One
 instance runs per session; starting another reopens the main window. The
 frontend picks its engine at load: `src/vox/engine.ts` inside the app, the
 in-browser simulation (`src/vox/demo.ts`) anywhere else or with `?demo`.
+
+Dictating from a button inside the app must not paste into the app: the
+controller captures whatever window is active at the start. So a take started
+from the app (Dictate, the command palette, `Ctrl+Shift+V`) while one of the
+app's windows is active (`xdotool getactivewindow getwindowpid` names the
+app's process) first hides the main window, then waits up to one second for
+the window manager to activate another window, which becomes the captured
+destination. If none becomes active, the take does not start. Stopping a take
+from the app needs nothing: the destination was fixed at the start. The one
+exception is setup's practice step, which starts takes with the main window
+active on purpose so the text lands in its own practice field. `Super+V`
+always dictates into the window that has focus.
 
 ## ASR boundary
 

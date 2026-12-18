@@ -1,8 +1,7 @@
 import type { Script } from "./demo.ts"
-import type { DictationState, Mic, ModeId, Settings, Transcript, VoxSnapshot, Word } from "./types.ts"
+import type { DictationState, Mic, Replacement, Settings, Transcript, VoxSnapshot } from "./types.ts"
 
 // The real engine: the same API as demo.ts on top of the Go bridge (desktop/bridge) bound in the Wails app.
-// What the engine does not have yet (modes, dictionary, snippets, live words) stays local to the window.
 
 /** The two Wails runtime calls the engine needs; data is the event payload. */
 export type Runtime = {
@@ -10,8 +9,11 @@ export type Runtime = {
   on: (event: string, listener: (data: never) => void) => unknown
 }
 
+/** bridge.Dictionary as JSON: both files in file order. */
+type Dictionary = { vocabulary: string[] | null; replacements: Replacement[] | null }
+
 /** bridge.Snapshot as JSON. Go sends null for an empty slice or map. */
-type BridgeSnapshot = {
+type BridgeSnapshot = Dictionary & {
   state: DictationState
   startedAt: number
   error?: string
@@ -19,6 +21,8 @@ type BridgeSnapshot = {
   mics: Mic[] | null
   history: Transcript[] | null
   config: Record<string, string> | null
+  /** desktop-partial.json's text for this take, "" when there is none. */
+  live: string
 }
 
 /** Settings that are VOX_* keys in ~/.config/vox/env. A boolean is on unless its key is "0". */
@@ -31,14 +35,12 @@ export class EngineVox {
   private snap: VoxSnapshot = {
     state: "idle",
     startedAt: Date.now(),
-    mode: "raw",
     micId: "",
     mics: [],
-    modes: [{ id: "raw", name: "Raw", apps: ["Every app"], does: "Your words with light punctuation.", auto: true }],
     history: [],
-    words: [],
-    snippets: [],
-    settings: { holdToTalk: false, keepWarm: true, rewrite: true, keepHistory: true, historyLimit: 50, language: "en", overlayPosition: "bottom", theme: "system" },
+    vocabulary: [],
+    replacements: [],
+    settings: { keepWarm: true, rewrite: true, keepHistory: true, historyLimit: 50, language: "en", theme: "system" },
     engine: { model: "Whisper large-v3-turbo · Q8_0", device: "", warm: true },
   }
   private listeners = new Set<() => void>()
@@ -62,11 +64,15 @@ export class EngineVox {
     rt.on("history", (h: Transcript[] | null) => v.onHistory(h ?? []))
     rt.on("config", (c: Record<string, string> | null) => v.onConfig(c ?? {}))
     rt.on("mic", (m: { micId: string; mics: Mic[] | null }) => v.set({ micId: m.micId, mics: m.mics ?? [] }))
+    rt.on("dictionary", (d: Dictionary) => v.onDictionary(d))
+    rt.on("live", (text: string) => v.onLive(text))
     const s = (await rt.call("Snapshot")) as BridgeSnapshot
     v.onConfig(s.config ?? {})
     v.onHistory(s.history ?? [])
+    v.onDictionary(s)
     v.set({ micId: s.micId, mics: s.mics ?? [] })
     v.onState(s)
+    v.onLive(s.live)
     return v
   }
 
@@ -104,6 +110,17 @@ export class EngineVox {
     this.set({ history, last: this.snap.state === "pasted" ? history[0] : this.snap.last })
   }
 
+  /** Newest first, like the demo: the bridge appends to the files. */
+  private onDictionary(d: Dictionary) {
+    this.set({ vocabulary: (d.vocabulary ?? []).toReversed(), replacements: (d.replacements ?? []).toReversed() })
+  }
+
+  /** The partial covers the last ~15 s of the take, all of it on screen. */
+  private onLive(text: string) {
+    const words = text.split(/\s+/).filter(Boolean).length
+    this.set({ live: words ? { segments: [{ k: "keep", t: text }], shown: words } : undefined })
+  }
+
   private onConfig(c: Record<string, string>) {
     const on = (key: string) => c[key] !== "0"
     const settings = { ...this.snap.settings, language: c[KEYS.language] || "en", keepHistory: on(KEYS.keepHistory), keepWarm: on(KEYS.keepWarm), rewrite: on(KEYS.rewrite) }
@@ -113,7 +130,8 @@ export class EngineVox {
 
   mic = (): Mic => this.snap.mics.find((m) => m.id === this.snap.micId) ?? this.snap.mics[0] ?? { id: "", name: "Default microphone" }
 
-  toggle = () => this.act("Toggle")
+  /** Pastes where the user was before the app, except setup's practice, which pastes into its own text area. */
+  toggle = () => this.act("Toggle", this.practiceKnown !== null)
   cancel = () => this.act("Cancel")
   setMic = (micId: string) => this.act("SetMic", micId)
   clearHistory = () => this.act("ClearHistory")
@@ -148,13 +166,14 @@ export class EngineVox {
   }
 
   /** The error and done states clear themselves in the engine; this only hides one sooner. */
-  dismiss = () => this.set({ state: "idle", startedAt: Date.now() })
-  setMode = (mode: ModeId) => this.set({ mode })
-  cycleMode = () => {}
-  toggleModeAuto = (id: ModeId) => this.set({ modes: this.snap.modes.map((m) => (m.id === id ? { ...m, auto: !m.auto } : m)) })
-  addWord = (word: string) => this.set({ words: [{ word, source: "added", uses: 0 }, ...this.snap.words] })
-  removeWord = (word: string) => this.set({ words: this.snap.words.filter((w) => w.word !== word) })
-  restoreWord = (w: Word, index: number) => this.set({ words: this.snap.words.toSpliced(index, 0, w) })
+  dismiss = () => this.set({ state: "idle", startedAt: Date.now(), live: undefined })
+  // The files change through the bridge and come back as a dictionary event. Undo adds the entry again, as the newest.
+  addWord = (word: string) => this.act("AddWord", word)
+  removeWord = (word: string) => this.act("RemoveWord", word)
+  restoreWord = (word: string, _index: number) => this.act("AddWord", word)
+  addReplacement = (r: Replacement) => this.act("AddReplacement", r.heard, r.wanted)
+  removeReplacement = (heard: string) => this.act("RemoveReplacement", heard)
+  restoreReplacement = (r: Replacement, _index: number) => this.act("AddReplacement", r.heard, r.wanted)
 
   // Demo controls: nothing to simulate against the real engine.
   say = (_script: Script) => {}
