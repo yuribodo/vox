@@ -286,9 +286,9 @@ events for the UI. It writes no runtime state itself:
   `history.lock` (so Go and Python writers serialize), the same checks on
   the private directory and files, and the same atomic `0600` rewrite. A test
   runs both stores against one file;
-- the microphone list runs `vox_audio_sources.py` with a `python3` from
-  `/usr/bin` or `/usr/local/bin` that is root-owned and not writable by
-  others, never one found through `PATH`;
+- the microphone list runs `vox_audio_sources.py` with `python3`, and the
+  active-window check runs `xdotool`; both come from `/usr/bin` or
+  `/usr/local/bin`, root-owned and not writable by others, never from `PATH`;
 - the level is the RMS of the last 4 KiB of the WAV named in `recording.json`,
   read only inside the runtime directory, as the Flow Bar computes it;
 - live words are the text of `desktop-partial.json`, read only while its

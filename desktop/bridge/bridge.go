@@ -187,12 +187,16 @@ func activeWindowPID() int {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	// Like capture_desktop_target in vox-desktop-toggle.sh: no window id, no destination.
-	window, err := exec.CommandContext(ctx, "xdotool", "getactivewindow").Output()
+	xdotool, err := systemTool("xdotool")
+	if err != nil {
+		return -1
+	}
+	window, err := exec.CommandContext(ctx, xdotool, "getactivewindow").Output()
 	id := strings.TrimSpace(string(window))
 	if _, convErr := strconv.ParseUint(id, 10, 64); err != nil || convErr != nil {
 		return -1
 	}
-	out, err := exec.CommandContext(ctx, "xdotool", "getwindowpid", id).Output()
+	out, err := exec.CommandContext(ctx, xdotool, "getwindowpid", id).Output()
 	if err != nil {
 		return 0
 	}
@@ -432,7 +436,7 @@ func (b *Bridge) controller(args ...string) error {
 // directory, never one found through PATH, where a writable directory such
 // as ~/.local/bin could put another program in its place.
 func (b *Bridge) python(ctx context.Context, script string, args ...string) ([]byte, error) {
-	interpreter, err := systemPython()
+	interpreter, err := systemTool("python3")
 	if err != nil {
 		return nil, err
 	}
@@ -445,18 +449,17 @@ func (b *Bridge) python(ctx context.Context, script string, args ...string) ([]b
 	return out, nil
 }
 
-var pythonCandidates = []string{"/usr/bin/python3", "/usr/local/bin/python3"}
-
-// systemPython returns the first candidate whose file (after symlinks) and
-// directory are root-owned and not writable by group or others.
-func systemPython() (string, error) {
-	for _, path := range pythonCandidates {
-		real, err := filepath.EvalSymlinks(path)
+// systemTool returns name from /usr/bin or /usr/local/bin when the file (after
+// symlinks) and its directory are root-owned and not writable by group or
+// others; never a copy found through PATH.
+func systemTool(name string) (string, error) {
+	for _, dir := range []string{"/usr/bin", "/usr/local/bin"} {
+		real, err := filepath.EvalSymlinks(filepath.Join(dir, name))
 		if err == nil && rootOnly(real) && rootOnly(filepath.Dir(real)) {
 			return real, nil
 		}
 	}
-	return "", errors.New("no trusted python3 in /usr/bin or /usr/local/bin")
+	return "", fmt.Errorf("no trusted %s in /usr/bin or /usr/local/bin", name)
 }
 
 func rootOnly(path string) bool {
