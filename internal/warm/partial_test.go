@@ -72,7 +72,7 @@ func TestPublishPartialsWhileRecordingOnly(t *testing.T) {
 		defer inFlight.Add(-1)
 		requests.Add(1)
 		file, _, err := r.FormFile("file")
-		if r.URL.Path != "/token/inference" || err != nil || r.FormValue("beam_size") != "" {
+		if r.URL.Path != "/token/inference" || err != nil || r.FormValue("beam_size") != "" || r.FormValue("temperature_inc") != "0" {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}

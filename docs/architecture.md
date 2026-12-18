@@ -61,7 +61,8 @@ decorative animation.
 When the warm whisper-server is ready, the supervisor also publishes live
 partial transcripts for the overlay. Every 800 ms, while `toggle.Active` sees
 the recorder process still running, it sends the last 15 seconds of the
-growing WAV (at least 0.5 s) to whisper-server with greedy decoding and
+growing WAV (at least 0.5 s) to whisper-server with greedy decoding, no
+temperature fallback, and a 5 second timeout, and
 atomically replaces `desktop-partial.json` (`0600`) with
 `{"started_at", "text"}`; `started_at` matches `recording.json`, so a reader
 can ignore an earlier take. Passes run one at a time and a tick that falls
@@ -73,7 +74,8 @@ Partials never feed the pasted text: the second press runs the normal
 transcription on the whole WAV. Latency budget: whisper-server decodes one
 request at a time, so a partial pass already running when the recorder stops
 delays the final transcription by at most that one greedy pass over at most
-15 seconds of audio, and by nothing once the recorder is gone, because no new
+15 seconds of audio (whisper-server aborts it when the 5 second timeout closes
+the connection), and by nothing once the recorder is gone, because no new
 pass starts then.
 GPU and CPU contention is likewise one bounded request at a time, and only
 while recording.
@@ -220,6 +222,7 @@ The default runtime root is `${XDG_RUNTIME_DIR}/vox`. If
 | `desktop-source.json` | Explicit PipeWire node ID, name, and display label | Last selected source |
 | `desktop-transcript.txt` | Exact text awaiting desktop paste | Deleted after successful paste, unless the history append failed |
 | `.desktop-paste-last.*` | Newest history text being pasted by `--paste-last` | Deleted when that command exits |
+| `desktop-partial.json` | Live partial transcript (`started_at`, `text`) from the warm supervisor | Deleted when the recorder stops |
 | `desktop-status.json` | Flow Bar state and friendly message | Last desktop state |
 | `desktop-command.log` | Technical CLI/paste detail | Replaced each shortcut command |
 | `desktop-overlay.log` | GTK startup/runtime diagnostics | Appended across sessions |

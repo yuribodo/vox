@@ -80,6 +80,8 @@ func publishPartials(ctx context.Context, dir, url string, every time.Duration, 
 
 // transcribeTail sends the end of the recording to whisper-server with its
 // default greedy decoding, which is cheaper than the final beam search.
+// temperature_inc=0 turns off the temperature fallback, so a pass is one
+// decode even on noisy audio.
 func transcribeTail(ctx context.Context, url, audioPath string) (string, error) {
 	wav, err := tailWAV(audioPath, partialWindow)
 	if err != nil {
@@ -96,6 +98,7 @@ func transcribeTail(ctx context.Context, url, audioPath string) (string, error) 
 	_, _ = part.Write(wav)
 	_ = form.WriteField("response_format", "json")
 	_ = form.WriteField("no_timestamps", "true")
+	_ = form.WriteField("temperature_inc", "0")
 	if err := form.Close(); err != nil {
 		return "", err
 	}
