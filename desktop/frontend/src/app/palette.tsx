@@ -6,7 +6,7 @@ import { useVox, vox } from "@/vox/use-vox"
 import { NAV, type Route } from "./nav"
 import { toast } from "./toast"
 
-/** Ctrl K: every screen, action, mode, mic and transcript, one keystroke away (Raycast, Linear). */
+/** Ctrl K: every screen, action, mic and transcript, one keystroke away (Raycast, Linear). */
 export function Palette({ open, setOpen, go }: { open: boolean; setOpen: (v: boolean) => void; go: (r: Route) => void }) {
   const s = useVox()
   useEffect(() => {
@@ -76,14 +76,6 @@ export function Palette({ open, setOpen, go }: { open: boolean; setOpen: (v: boo
           <Command.Item className={item} onSelect={run(() => go({ screen: "welcome" }))}>
             Run setup again
           </Command.Item>
-        </Command.Group>
-        <Command.Group heading="Mode for the next dictation" className={group}>
-          {s.modes.map((m) => (
-            <Command.Item key={m.id} value={`mode ${m.name}`} className={item} onSelect={run(() => { vox.setMode(m.id); toast(`Next dictation uses ${m.name} mode`) })}>
-              {m.name}
-              {m.id === s.mode && <span className="ml-auto text-[12px] text-moss">Current</span>}
-            </Command.Item>
-          ))}
         </Command.Group>
         <Command.Group heading="Microphone" className={group}>
           {s.mics.map((m) => (

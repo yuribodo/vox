@@ -1,4 +1,4 @@
-import type { DictationState, ModeId, Segment, Transcript, VoxSnapshot } from "./types.ts"
+import type { DictationState, Replacement, Segment, Transcript, VoxSnapshot } from "./types.ts"
 
 // In-browser simulation of the engine (state, level, history) for the Vite dev server and ?demo; the app uses engine.ts.
 
@@ -14,37 +14,37 @@ const d = (t: string): Segment => ({ k: "drop", t })
 const f = (t: string, was: string): Segment => ({ k: "fix", t, was })
 
 const HISTORY: Transcript[] = [
-  { id: "t9", at: iso(0, 9, 42), app: "Slack", mode: "message", mic: "Blue Yeti", seconds: 11,
+  { id: "t9", at: iso(0, 9, 42), app: "Slack", mic: "Blue Yeti", seconds: 11,
     segments: [k("Hey team, "), d("um "), k("the build is green again. I moved the flaky test behind a retry and opened a follow-up issue for the real fix")] },
-  { id: "t8", at: iso(0, 9, 15), app: "kitty", mode: "terminal", mic: "Blue Yeti", seconds: 6,
+  { id: "t8", at: iso(0, 9, 15), app: "kitty", mic: "Blue Yeti", seconds: 6,
     segments: [k("git commit -m \"fix(warm): stop servers before falling back to "), f("whisper-cli", "whisper CLI"), k("\"")] },
-  { id: "t7", at: iso(0, 8, 51), app: "Thunderbird", mode: "email", mic: "Blue Yeti", seconds: 19,
+  { id: "t7", at: iso(0, 8, 51), app: "Thunderbird", mic: "Blue Yeti", seconds: 19,
     segments: [k("Hi Ana, thanks for the quick review. "), d("Uh, "), k("I'll address the overlay comments this afternoon and send a new build before Friday. "), d("I'll address the overlay comments this afternoon. "), k("Best, M.")] },
-  { id: "t6", at: iso(1, 18, 3), app: "VS Code", mode: "code", mic: "Blue Yeti", seconds: 9,
+  { id: "t6", at: iso(1, 18, 3), app: "VS Code", mic: "Blue Yeti", seconds: 9,
     segments: [k("// The daemon owns recording, "), f("polish", "Polish"), k(" and paste; the overlay only renders state from "), f("WirePlumber", "wire plumber"), k(" events.")] },
-  { id: "t5", at: iso(1, 16, 40), app: "Firefox", mode: "raw", mic: "Built-in", seconds: 8,
+  { id: "t5", at: iso(1, 16, 40), app: "Firefox", mic: "Built-in", seconds: 8,
     segments: [k("find a portable way to insert text on "), f("Wayland", "way land"), k(" without asking for root")] },
-  { id: "t4", at: iso(1, 11, 12), app: "Signal", mode: "message", mic: "Built-in", seconds: 4,
+  { id: "t4", at: iso(1, 11, 12), app: "Signal", mic: "Built-in", seconds: 4,
     segments: [d("So "), k("running ten minutes late, start without me")] },
-  { id: "t3", at: iso(3, 15, 20), app: "Linear", mode: "raw", mic: "Blue Yeti", seconds: 22,
+  { id: "t3", at: iso(3, 15, 20), app: "Linear", mic: "Blue Yeti", seconds: 22,
     segments: [k("The overlay should never take focus. "), d("Um, like, "), k("when it appears the caret has to stay in the editor, otherwise paste goes to the wrong window on "), f("Cinnamon", "cinema on"), k(".")] },
-  { id: "t2", at: iso(3, 10, 2), app: "kitty", mode: "terminal", mic: "Blue Yeti", seconds: 5,
+  { id: "t2", at: iso(3, 10, 2), app: "kitty", mic: "Blue Yeti", seconds: 5,
     segments: [k("tmux send-keys -t vox:0 "), f("PipeWire", "pipe wire"), k(" status")] },
 ]
 
-const SAMPLES: Array<Pick<Transcript, "app" | "mode" | "segments">> = [
-  { app: "Slack", mode: "message", segments: [k("Quick heads up, "), d("uh "), k("the release candidate is on "), f("staging", "stage in"), k(". Give it a spin before lunch if you can")] },
-  { app: "Thunderbird", mode: "email", segments: [k("Hi Ana, the contract looks good. "), d("Um, "), k("two small notes on section four below.")] },
-  { app: "VS Code", mode: "code", segments: [k("// Retry the paste once when "), f("xdotool", "X do tool"), k(" reports the window lost focus")] },
+const SAMPLES: Array<Pick<Transcript, "app" | "segments">> = [
+  { app: "Slack", segments: [k("Quick heads up, "), d("uh "), k("the release candidate is on "), f("staging", "stage in"), k(". Give it a spin before lunch if you can")] },
+  { app: "Thunderbird", segments: [k("Hi Ana, the contract looks good. "), d("Um, "), k("two small notes on section four below.")] },
+  { app: "VS Code", segments: [k("// Retry the paste once when "), f("xdotool", "X do tool"), k(" reports the window lost focus")] },
 ]
 
 /** Demo lines for each way of speaking, with how loud they are said. */
 export type Script = "neutral" | "shout" | "whisper" | "angry" | "praise"
 const SCRIPTED: Record<Exclude<Script, "neutral">, { gain: number; sample: (typeof SAMPLES)[number] }> = {
-  shout: { gain: 1.9, sample: { app: "Slack", mode: "message", segments: [k("Everyone, the demo starts in five minutes, join the call now")] } },
-  whisper: { gain: 0.3, sample: { app: "Signal", mode: "message", segments: [k("In the meeting, I’ll call you right after")] } },
-  angry: { gain: 1.3, sample: { app: "Slack", mode: "message", segments: [k("The build is broken again, "), d("like, "), k("damn it, who merged this without running the tests")] } },
-  praise: { gain: 1, sample: { app: "Slack", mode: "message", segments: [k("Thank you Ana, "), d("um, "), k("this is amazing work, you nailed the "), f("onboarding", "on boarding"), k(" flow")] } },
+  shout: { gain: 1.9, sample: { app: "Slack", segments: [k("Everyone, the demo starts in five minutes, join the call now")] } },
+  whisper: { gain: 0.3, sample: { app: "Signal", segments: [k("In the meeting, I’ll call you right after")] } },
+  angry: { gain: 1.3, sample: { app: "Slack", segments: [k("The build is broken again, "), d("like, "), k("damn it, who merged this without running the tests")] } },
+  praise: { gain: 1, sample: { app: "Slack", segments: [k("Thank you Ana, "), d("um, "), k("this is amazing work, you nailed the "), f("onboarding", "on boarding"), k(" flow")] } },
 }
 
 type Listener = () => void
@@ -64,35 +64,20 @@ export class DemoVox {
   private snap: VoxSnapshot = {
     state: "idle",
     startedAt: Date.now(),
-    mode: "message",
     micId: "yeti",
     mics: [
       { id: "yeti", name: "Blue Yeti" },
       { id: "builtin", name: "Built-in · ALC1220" },
       { id: "headset", name: "USB headset" },
     ],
-    modes: [
-      { id: "raw", name: "Raw", apps: ["Everything else"], does: "Your words with light punctuation. Nothing rewritten.", auto: true },
-      { id: "message", name: "Message", apps: ["Slack", "Discord", "Signal"], does: "Casual. No trailing period, emoji names kept.", auto: true },
-      { id: "email", name: "Email", apps: ["Thunderbird", "Gmail"], does: "Full sentences, greeting and sign-off kept.", auto: true },
-      { id: "code", name: "Code", apps: ["VS Code", "Zed", "Neovim"], does: "Identifiers from the open repository, fillers removed.", auto: true },
-      { id: "terminal", name: "Terminal", apps: ["kitty", "Alacritty", "tmux"], does: "Shell-aware and lowercase. Never presses Enter.", auto: false },
-    ],
     history: HISTORY,
-    words: [
-      { word: "PipeWire", source: "added", uses: 14 },
-      { word: "WirePlumber", source: "added", uses: 6, heard: "wire plumber" },
-      { word: "whisper.cpp", source: "added", uses: 9 },
-      { word: "Wayland", source: "learned", uses: 4, heard: "way land" },
-      { word: "Cinnamon", source: "learned", uses: 3, heard: "cinema on" },
-      { word: "xdotool", source: "learned", uses: 2, heard: "X do tool" },
+    vocabulary: ["PipeWire", "whisper.cpp", "xdotool"],
+    replacements: [
+      { heard: "wire plumber", wanted: "WirePlumber" },
+      { heard: "way land", wanted: "Wayland" },
+      { heard: "cinema on", wanted: "Cinnamon" },
     ],
-    snippets: [
-      { trigger: "my signature", text: "Best,\nM." },
-      { trigger: "standup", text: "Yesterday: …\nToday: …\nBlockers: …" },
-      { trigger: "meeting link", text: "https://meet.example.com/vox-sync" },
-    ],
-    settings: { holdToTalk: false, keepWarm: true, rewrite: true, keepHistory: true, historyLimit: 50, language: "en", overlayPosition: "bottom", theme: "system" },
+    settings: { keepWarm: true, rewrite: true, keepHistory: true, historyLimit: 50, language: "en", theme: "system" },
     engine: { model: "Whisper large-v3-turbo · Q8_0", device: "CUDA · RTX 3060", warm: true },
   }
   private listeners = new Set<Listener>()
@@ -197,19 +182,16 @@ export class DemoVox {
   }
   fail = (error = "No speech detected. Nothing was pasted.") => this.go("error", { error })
   dismiss = () => this.go("idle", { live: undefined })
-  setMode = (mode: ModeId) => this.set({ mode })
-  cycleMode = () => {
-    const ids = this.snap.modes.map((m) => m.id)
-    this.setMode(ids[(ids.indexOf(this.snap.mode) + 1) % ids.length])
-  }
   /** Switching mid-recording discards partial audio and restarts on the new source, as vox-overlay.py does. */
   setMic = (micId: string) => this.set(this.snap.state === "listening" ? { micId, startedAt: Date.now() } : { micId })
   remove = (id: string) => this.set({ history: this.snap.history.filter((t) => t.id !== id) })
   restore = (t: Transcript) => this.set({ history: [...this.snap.history, t].sort((a, b) => b.at.localeCompare(a.at)) })
-  restoreWord = (w: VoxSnapshot["words"][number], index: number) => this.set({ words: this.snap.words.toSpliced(index, 0, w) })
-  toggleModeAuto = (id: ModeId) => this.set({ modes: this.snap.modes.map((m) => (m.id === id ? { ...m, auto: !m.auto } : m)) })
-  addWord = (word: string) => this.set({ words: [{ word, source: "added", uses: 0 }, ...this.snap.words] })
-  removeWord = (word: string) => this.set({ words: this.snap.words.filter((w) => w.word !== word) })
+  addWord = (word: string) => this.set({ vocabulary: [word, ...this.snap.vocabulary] })
+  removeWord = (word: string) => this.set({ vocabulary: this.snap.vocabulary.filter((w) => w !== word) })
+  restoreWord = (word: string, index: number) => this.set({ vocabulary: this.snap.vocabulary.toSpliced(index, 0, word) })
+  addReplacement = (r: Replacement) => this.set({ replacements: [r, ...this.snap.replacements] })
+  removeReplacement = (heard: string) => this.set({ replacements: this.snap.replacements.filter((r) => r.heard !== heard) })
+  restoreReplacement = (r: Replacement, index: number) => this.set({ replacements: this.snap.replacements.toSpliced(index, 0, r) })
   setSetting = <K extends keyof VoxSnapshot["settings"]>(key: K, value: VoxSnapshot["settings"][K]) =>
     this.set({ settings: { ...this.snap.settings, [key]: value } })
 }

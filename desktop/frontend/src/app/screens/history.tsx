@@ -18,7 +18,7 @@ export function HistoryScreen({ route, go }: { route: Route; go: (r: Route) => v
     // Fold punctuation so "follow up" finds "follow-up".
     const fold = (x: string) => x.toLowerCase().replace(/[-_.,!?'"]+/g, " ").replace(/\s+/g, " ")
     const needle = fold(q).trim()
-    return needle ? s.history.filter((t) => fold(`${rawText(t.segments)} ${cleanText(t.segments)} ${t.app} ${t.mode}`).includes(needle)) : s.history
+    return needle ? s.history.filter((t) => fold(`${rawText(t.segments)} ${cleanText(t.segments)} ${t.app}`).includes(needle)) : s.history
   }, [s.history, q])
   const selected = list.find((t) => t.id === route.selected) ?? list[0]
 
@@ -150,7 +150,6 @@ export function HistoryScreen({ route, go }: { route: Route; go: (r: Route) => v
               <dl className="mt-8 grid grid-cols-[8.5rem_minmax(0,1fr)] border-t border-line text-[13px]">
                 {[
                   ["Pasted into", selected.app],
-                  ["Mode", s.modes.find((m) => m.id === selected.mode)?.name ?? selected.mode],
                   ["Length", `${duration(selected.seconds)} · ${words(selected)} words`],
                   ["Microphone", selected.mic],
                   ["Model", s.engine.model],

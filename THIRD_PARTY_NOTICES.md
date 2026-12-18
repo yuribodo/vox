@@ -65,6 +65,32 @@ comprehensive file covering every production npm dependency. The notices are
 linked from the website footer. TypeScript, ESLint, and their plugins are
 development-only tools and are not part of the deployed site.
 
+## Desktop app interface
+
+The desktop interface in `desktop/frontend` bundles the following npm runtime
+dependencies, and their own dependencies listed below, into its build output.
+`npm ci` downloads them into the gitignored `desktop/frontend/node_modules/`
+directory; they are not committed to the source repository.
+
+| Component | Use | License and attribution |
+| --- | --- | --- |
+| [bot-avatars 0.2.2](https://github.com/Jakubantalik/Libraries.dev) | Dithered bot companion and level meter | MIT; copyright 2026 Jakub Antalik |
+| [voice-ring 0.2.0](https://github.com/Jakubantalik/Libraries.dev) | Microphone level ring on the welcome screen | MIT; copyright 2026 Jakub Antalik |
+| [React 19.2.8](https://github.com/facebook/react/tree/v19.2.8), React DOM 19.2.8, scheduler 0.27.0 | UI rendering | MIT; copyright Meta Platforms, Inc. and affiliates |
+| [Motion 15.0.3](https://github.com/motiondivision/motion), framer-motion, motion-dom, motion-utils | Animation | MIT; copyright 2024 Motion B.V., copyright 2018 Framer B.V. |
+| [cmdk 1.1.1](https://github.com/pacocoursey/cmdk) | Command palette | MIT; copyright 2022 Paco Coursey |
+| [Radix UI primitives](https://github.com/radix-ui/primitives) (`@radix-ui/react-dialog` and its `@radix-ui/*` helpers) | Dialog used by cmdk | MIT; copyright 2022 WorkOS |
+| react-remove-scroll, react-remove-scroll-bar, react-style-singleton, use-callback-ref, use-sidecar, get-nonce, detect-node-es | Scroll locking used by Radix | MIT; copyright 2017-2020 Anton Korzunov; detect-node-es copyright 2017 Ilya Kantor |
+| [Lucide 1.94.0](https://github.com/lucide-icons/lucide) (`lucide-react`) | Icons | ISC; copyright 2026 Lucide Icons and Contributors; icons derived from Feather are MIT, copyright 2013-present Cole Bemis |
+| [clsx 2.1.1](https://github.com/lukeed/clsx) | Class name helper | MIT; copyright Luke Edwards |
+| [tailwind-merge 3.7.3](https://github.com/dcastil/tailwind-merge) | Class name merging | MIT; copyright 2021 Dany Castillo |
+| [tslib 2.9.1](https://github.com/microsoft/tslib) | TypeScript runtime helpers | 0BSD; copyright Microsoft Corporation |
+| [Tailwind CSS 4.3.5](https://github.com/tailwindlabs/tailwindcss) | Generated stylesheet (build tool; its base styles ship in the CSS) | MIT; copyright Tailwind Labs, Inc. |
+| [Inter](https://fontsource.org/fonts/inter), [Geist Mono](https://fontsource.org/fonts/geist-mono), [Zilla Slab](https://fontsource.org/fonts/zilla-slab) via Fontsource 5.3 | Interface typefaces, self-hosted | SIL Open Font License 1.1; their respective authors |
+
+TypeScript, Vite and their plugins are development-only tools and are not part
+of the built interface.
+
 System components such as PipeWire, GTK, PyGObject, Cinnamon, X11, tmux, CUDA,
 and NVIDIA drivers are invoked from the user's installation and are not bundled
 with this repository. Their own terms apply independently.
