@@ -94,8 +94,8 @@ func TestHistoryLockBlocksPython(t *testing.T) {
 	}
 }
 
-func TestSystemPythonIsRootOwned(t *testing.T) {
-	path, err := systemPython()
+func TestSystemToolIsRootOwned(t *testing.T) {
+	path, err := systemTool("python3")
 	if err != nil {
 		t.Skip(err)
 	}

@@ -1,6 +1,6 @@
 import type { DictationState, Replacement, Segment, Transcript, VoxSnapshot } from "./types.ts"
 
-// shortcut: in-browser simulation of the Go daemon (state, level, history), swap for Wails bindings + events when cmd/vox-desktop lands.
+// In-browser simulation of the engine (state, level, history) for the Vite dev server and ?demo; the app uses engine.ts.
 
 const iso = (daysAgo: number, h: number, m: number) => {
   const d = new Date()
@@ -60,7 +60,7 @@ export function spokenWords(segments: Segment[]) {
   return segments.reduce((n, s) => n + (s.k === "fix" ? s.was : s.t).split(/\s+/).filter(Boolean).length, 0)
 }
 
-class DemoVox {
+export class DemoVox {
   private snap: VoxSnapshot = {
     state: "idle",
     startedAt: Date.now(),
@@ -196,4 +196,3 @@ class DemoVox {
     this.set({ settings: { ...this.snap.settings, [key]: value } })
 }
 
-export const vox = new DemoVox()
