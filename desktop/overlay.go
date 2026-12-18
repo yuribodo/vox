@@ -73,6 +73,9 @@ func newOverlay(app *application.App) *overlay {
 					passive = true
 				}
 			})
+			if !passive {
+				return // not realized yet; shown unguarded it could take focus from the destination
+			}
 		}
 		if s := app.Screen.GetPrimary(); s != nil {
 			a := s.WorkArea
