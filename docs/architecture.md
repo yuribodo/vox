@@ -258,8 +258,14 @@ writes no runtime state itself:
 - toggle, paste-last, cancel, and microphone changes run
   `vox-desktop-toggle.sh` (no flag, `--paste-last`, `--cancel`,
   `--select-source ID`), so they share the controller lock and its rules;
-- history is listed, deleted, and cleared through `vox_history.py`, which
-  keeps the history lock;
+- history is listed, deleted, and cleared in Go, compatible with
+  `vox_history.py`: the same file and ids, the same `flock` on
+  `history.lock` (so Go and Python writers serialize), the same checks on
+  the private directory and files, and the same atomic `0600` rewrite. A test
+  runs both stores against one file;
+- the microphone list runs `vox_audio_sources.py` with a `python3` from
+  `/usr/bin` or `/usr/local/bin` that is root-owned and not writable by
+  others, never one found through `PATH`;
 - the level is the RMS of the last 4 KiB of the WAV named in `recording.json`,
   read only inside the runtime directory, as the Flow Bar computes it;
 - settings are `VOX_*` lines in `~/.config/vox/env`, parsed like

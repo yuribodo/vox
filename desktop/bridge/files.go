@@ -148,6 +148,32 @@ func private(info os.FileInfo) bool {
 	return ok && info.Mode().IsRegular() && info.Mode().Perm()&0o022 == 0 && int(st.Uid) == os.Getuid()
 }
 
+// setEnvLine returns the env file content with key set (value != nil) or
+// removed, every other line kept as it was.
+func setEnvLine(data, key string, value *string) string {
+	var lines []string
+	if data != "" {
+		lines = strings.Split(strings.TrimSuffix(data, "\n"), "\n")
+	}
+	out := make([]string, 0, len(lines)+1)
+	for _, line := range lines {
+		if m := envLine.FindStringSubmatch(line); m == nil || m[2] != key {
+			out = append(out, line)
+		} else if value != nil {
+			// Set in place of the first; later duplicates go: the loader keeps the first one.
+			out = append(out, key+"="+*value)
+			value = nil
+		}
+	}
+	if value != nil {
+		out = append(out, key+"="+*value)
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return strings.Join(out, "\n") + "\n"
+}
+
 // writeEnv sets (value != nil) or removes key, keeping every other line, and
 // replaces the file atomically with a 0600 copy.
 func writeEnv(path, key string, value *string) error {
@@ -170,30 +196,7 @@ func writeEnv(path, key string, value *string) error {
 		return err
 	}
 
-	var lines []string
-	if len(data) > 0 {
-		lines = strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	}
-	out := make([]string, 0, len(lines)+1)
-	written := false
-	for _, line := range lines {
-		if m := envLine.FindStringSubmatch(line); m != nil && m[2] == key {
-			// Later duplicates go too: the loader keeps the first one.
-			if value != nil && !written {
-				out = append(out, key+"="+*value)
-				written = true
-			}
-			continue
-		}
-		out = append(out, line)
-	}
-	if value != nil && !written {
-		out = append(out, key+"="+*value)
-	}
-	content := ""
-	if len(out) > 0 {
-		content = strings.Join(out, "\n") + "\n"
-	}
+	content := setEnvLine(string(data), key, value)
 
 	temp, err := os.CreateTemp(dir, ".env.*") // created 0600
 	if err != nil {
