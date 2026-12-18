@@ -47,12 +47,8 @@ export function SettingsScreen({ go }: { go: (r: Route) => void }) {
   return (
     <Page title="Settings" action={<button type="button" className={ghost} onClick={() => go({ screen: "welcome" })}>Run setup again</button>}>
       <Section title="Dictation">
-        <Row label="Start and stop" hint={s.settings.holdToTalk ? "Hold to record, let go to paste. Works in any app." : "Press once to start, again to stop. Works in any app."}>
+        <Row label="Start and stop" hint="Press once to start, again to stop. Works in any app.">
           <Kbd keys="Super V" />
-          <button type="button" className={ghost} onClick={() => toast("Press the new shortcut…")}>Change</button>
-        </Row>
-        <Row label="Hold to talk" hint="Record only while the shortcut is held down.">
-          <Switch checked={s.settings.holdToTalk} onChange={set("holdToTalk")} label="Hold to talk" />
         </Row>
         <Row label="Paste the last transcript again" hint="Into whatever window is focused now.">
           <Kbd keys="Super ⇧ V" />
@@ -100,9 +96,6 @@ export function SettingsScreen({ go }: { go: (r: Route) => void }) {
       <Section title="Appearance">
         <Row label="Theme">
           <Segmented label="Theme" value={s.settings.theme} onChange={set("theme")} options={[["system", "System"], ["light", "Light"], ["dark", "Dark"]]} />
-        </Row>
-        <Row label="Overlay position" hint="The recording window never takes focus from your app.">
-          <Segmented label="Overlay position" value={s.settings.overlayPosition} onChange={set("overlayPosition")} options={[["bottom", "Bottom"], ["top", "Top"]]} />
         </Row>
       </Section>
 

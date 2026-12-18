@@ -231,14 +231,13 @@ function Pill({ s, pill }: { s: VoxSnapshot; pill: boolean }) {
 /* shared ----------------------------------------------------------------------------------- */
 
 function StateLabel({ s }: { s: VoxSnapshot }) {
-  const mode = s.modes.find((m) => m.id === s.mode)?.name
   if (s.state === "listening")
     return (
       <>
-        <span className="size-1.5 rounded-full bg-rec shadow-[0_0_6px_var(--rec)]" /> Listening · {mode}
+        <span className="size-1.5 rounded-full bg-rec shadow-[0_0_6px_var(--rec)]" /> Listening
       </>
     )
-  if (s.state === "transcribing") return <ShimmeringText text={`Transcribing · ${mode}`} {...SHIMMER} />
+  if (s.state === "transcribing") return <ShimmeringText text="Transcribing" {...SHIMMER} />
   if (s.state === "pasted") return <span className="text-moss">Pasted in {s.last?.app}</span>
   return <span className="text-danger">Didn’t catch that</span>
 }
@@ -259,11 +258,6 @@ function Footer({ s, compact = false }: { s: VoxSnapshot; compact?: boolean }) {
           {s.state === "listening" && (
             <>
               {!compact && <span className="ml-1.5 size-[7px] shrink-0 rounded-full bg-rec shadow-[0_0_8px_var(--rec)]" aria-label="Recording" />}
-              {!compact && (
-                <button type="button" onClick={vox.cycleMode} title="Change mode for this dictation" className="rounded-md px-1.5 py-1 font-medium text-ink-2 hover:bg-white/5">
-                  {s.modes.find((m) => m.id === s.mode)?.name}
-                </button>
-              )}
               <MicMenu />
               <span className="flex-1" />
               Stop <Kbd keys="Super V" />

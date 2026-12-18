@@ -1,89 +1,119 @@
 import { Plus, X } from "lucide-react"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { useVox, vox } from "@/vox/use-vox"
 import { toast } from "../toast"
 import { Page, Section } from "./page"
 
+const input = "h-9 min-w-0 flex-1 rounded-md border border-line bg-raised px-3 text-[14px] outline-none placeholder:text-faint focus:border-moss"
+
+function AddButton() {
+  return (
+    <button type="submit" className="flex h-9 items-center gap-1.5 rounded-md bg-moss px-3 text-[13px] font-medium text-moss-ink">
+      <Plus className="size-3.5" aria-hidden /> Add
+    </button>
+  )
+}
+
+function Remove({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="rounded p-1 text-faint opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-danger"
+    >
+      <X className="size-3.5" aria-hidden />
+    </button>
+  )
+}
+
+function Empty({ children }: { children: ReactNode }) {
+  return <p className="py-8 text-center text-[13px] text-muted">{children}</p>
+}
+
 export function DictionaryScreen() {
   const s = useVox()
   const [word, setWord] = useState("")
-  const add = (e: React.FormEvent) => {
+  const [heard, setHeard] = useState("")
+  const [wanted, setWanted] = useState("")
+
+  const addWord = (e: React.FormEvent) => {
     e.preventDefault()
     const w = word.trim()
     if (!w) return
-    const dup = s.words.find((x) => x.word.toLowerCase() === w.toLowerCase())
-    if (dup) return toast(`“${dup.word}” is already in your dictionary`)
+    const dup = s.vocabulary.find((x) => x.toLowerCase() === w.toLowerCase())
+    if (dup) return toast(`“${dup}” is already in your vocabulary`)
     vox.addWord(w)
     setWord("")
-    toast(`Vox will listen for “${w}”`)
+    toast(`Whisper will be primed with “${w}”`)
+  }
+
+  const addReplacement = (e: React.FormEvent) => {
+    e.preventDefault()
+    // Same shape polish.ParseRules accepts: a non-empty `heard => wanted`; the first "=>" splits the line.
+    const r = { heard: heard.trim().replace(/\s+/g, " "), wanted: wanted.trim() }
+    if (!r.heard || !r.wanted) return
+    if (r.heard.includes("=>")) return toast("“=>” can’t be part of what Whisper hears")
+    const dup = s.replacements.find((x) => x.heard.toLowerCase() === r.heard.toLowerCase())
+    if (dup) return toast(`“${dup.heard}” already becomes “${dup.wanted}”`)
+    vox.addReplacement(r)
+    setHeard("")
+    setWanted("")
+    toast(`“${r.heard}” will be written “${r.wanted}”`)
   }
 
   return (
-    <Page title="Dictionary" lede="Names and terms Whisper should hear right. Vox adds a word when you fix the same mistake twice; you can add your own.">
-      <Section title={`Words · ${s.words.length}`}>
-        <form onSubmit={add} className="mb-3 flex gap-2">
+    <Page title="Dictionary" lede="Names and terms Whisper should hear right. Stored on this computer in ~/.config/vox, read on every dictation.">
+      <Section title={`Vocabulary · ${s.vocabulary.length}`} hint="Added to Whisper’s prompt so it leans toward these spellings. Saved in vocabulary.txt.">
+        <form onSubmit={addWord} className="mb-3 flex gap-2">
           <label htmlFor="new-word" className="sr-only">New word</label>
-          <input
-            id="new-word"
-            value={word}
-            onChange={(e) => setWord(e.target.value)}
-            placeholder="Add a word, name or identifier"
-            className="h-9 min-w-0 flex-1 rounded-md border border-line bg-raised px-3 text-[14px] outline-none placeholder:text-faint focus:border-moss"
-          />
-          <button type="submit" className="flex h-9 items-center gap-1.5 rounded-md bg-moss px-3 text-[13px] font-medium text-moss-ink">
-            <Plus className="size-3.5" aria-hidden /> Add
-          </button>
+          <input id="new-word" value={word} onChange={(e) => setWord(e.target.value)} placeholder="Add a word, name or identifier" className={input} />
+          <AddButton />
         </form>
-        <table className="w-full border-t border-line text-[13.5px]">
-          <thead className="sr-only">
-            <tr><th>Word</th><th>Heard as</th><th>Source</th><th>Uses</th><th /></tr>
-          </thead>
-          <tbody>
-            {s.words.map((w) => (
-              <tr key={w.word} className="group border-b border-line">
-                <td className="py-2.5 pr-3 font-slab text-[16px] text-ink">{w.word}</td>
-                <td className="py-2.5 pr-3 text-muted">{w.heard ? <>was heard as <s className="text-struck">{w.heard}</s></> : ""}</td>
-                <td className="py-2.5 pr-3">
-                  {w.source === "learned" ? (
-                    <span className="rounded bg-mark px-1.5 py-px text-[11.5px] text-mark-ink">Learned from your fixes</span>
-                  ) : (
-                    <span className="text-[12px] text-muted">Added by you</span>
-                  )}
-                </td>
-                <td className="py-2.5 text-right font-mono text-[12px] text-muted tabular-nums">{w.uses ? `${w.uses}×` : ""}</td>
-                <td className="w-8 py-2.5 text-right">
-                  <button
-                    type="button"
-                    aria-label={`Remove ${w.word}`}
-                    onClick={() => {
-                      const i = s.words.indexOf(w)
-                      vox.removeWord(w.word)
-                      document.getElementById("new-word")?.focus()
-                      toast(`Removed “${w.word}”`, () => vox.restoreWord(w, i))
-                    }}
-                    className="rounded p-1 text-faint opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-danger"
-                  >
-                    <X className="size-3.5" aria-hidden />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!s.words.length && <p className="py-8 text-center text-[13px] text-muted">No words yet. Add the names and terms Whisper gets wrong.</p>}
-      </Section>
-
-      <Section title="Snippets" hint="Say the phrase on its own and Vox pastes the text instead.">
-        <ul className="grid gap-2">
-          {s.snippets.map((sn) => (
-            <li key={sn.trigger} className="grid grid-cols-[11rem_minmax(0,1fr)] gap-4 rounded-[10px] border border-line bg-surface px-4 py-3">
-              <span className="text-[13px] text-muted">
-                Say <span className="font-slab text-[15px] text-ink">“{sn.trigger}”</span>
-              </span>
-              <span className="font-mono text-[12.5px] whitespace-pre-line text-ink-2">{sn.text}</span>
+        <ul className="border-t border-line text-[13.5px]">
+          {s.vocabulary.map((w, i) => (
+            <li key={w} className="group flex items-center border-b border-line py-2.5">
+              <span className="flex-1 font-slab text-[16px] text-ink">{w}</span>
+              <Remove
+                label={`Remove ${w}`}
+                onClick={() => {
+                  vox.removeWord(w)
+                  document.getElementById("new-word")?.focus()
+                  toast(`Removed “${w}”`, () => vox.restoreWord(w, i))
+                }}
+              />
             </li>
           ))}
         </ul>
+        {!s.vocabulary.length && <Empty>No words yet. Add the names and terms Whisper gets wrong.</Empty>}
+      </Section>
+
+      <Section title={`Replacements · ${s.replacements.length}`} hint="When Whisper writes the first, Vox pastes the second. Case and hyphens are ignored. Saved in replacements.txt.">
+        <form onSubmit={addReplacement} className="mb-3 flex gap-2">
+          <label htmlFor="new-heard" className="sr-only">Heard as</label>
+          <input id="new-heard" value={heard} onChange={(e) => setHeard(e.target.value)} placeholder="Heard as, e.g. git hub" className={input} />
+          <label htmlFor="new-wanted" className="sr-only">Write as</label>
+          <input id="new-wanted" value={wanted} onChange={(e) => setWanted(e.target.value)} placeholder="Write as, e.g. GitHub" className={input} />
+          <AddButton />
+        </form>
+        <ul className="border-t border-line text-[13.5px]">
+          {s.replacements.map((r, i) => (
+            <li key={r.heard} className="group flex items-center gap-3 border-b border-line py-2.5">
+              <s className="text-struck">{r.heard}</s>
+              <span className="text-faint" aria-label="becomes">→</span>
+              <span className="flex-1 font-slab text-[16px] text-ink">{r.wanted}</span>
+              <Remove
+                label={`Remove ${r.heard}`}
+                onClick={() => {
+                  vox.removeReplacement(r.heard)
+                  document.getElementById("new-heard")?.focus()
+                  toast(`Removed “${r.heard}”`, () => vox.restoreReplacement(r, i))
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+        {!s.replacements.length && <Empty>No replacements yet. Add a word Whisper keeps mishearing.</Empty>}
       </Section>
     </Page>
   )

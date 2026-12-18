@@ -1,5 +1,4 @@
-import { ArrowRight, Sparkles } from "lucide-react"
-import { useState } from "react"
+import { ArrowRight } from "lucide-react"
 import { Kbd } from "@/components/kbd"
 import { cleanText, clock, dayLabel, droppedCount, fixedCount, words } from "@/vox/text"
 import { useVox, vox } from "@/vox/use-vox"
@@ -12,14 +11,12 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`
 
 export function HomeScreen({ go }: { go: (r: Route) => void }) {
   const s = useVox()
-  const [hideTip, setHideTip] = useState(false)
   const today = s.history.filter((t) => dayLabel(t.at) === "Today")
   const spoken = today.reduce((n, t) => n + words(t), 0)
   const seconds = today.reduce((n, t) => n + t.seconds, 0)
   const edits = today.reduce((n, t) => n + droppedCount(t.segments) + fixedCount(t.segments), 0)
   const saved = Math.max(0, Math.round(spoken / TYPING_WPM - seconds / 60))
   const wpm = seconds ? Math.round(spoken / (seconds / 60)) : 0
-  const learned = s.words.filter((w) => w.source === "learned").at(-1)
   const date = new Date().toLocaleDateString("en-US", { weekday: "long", day: "numeric", month: "long" })
 
   return (
@@ -48,7 +45,6 @@ export function HomeScreen({ go }: { go: (r: Route) => void }) {
           {[
             ["Your pace", wpm ? `${wpm} wpm` : "–", true],
             ["Typing", `${TYPING_WPM} wpm`, true],
-            ["Mode", s.modes.find((m) => m.id === s.mode)?.name, false],
           ].map(([k, v, num]) => (
             <div key={String(k)}>
               <dt>{k}</dt>
@@ -57,24 +53,6 @@ export function HomeScreen({ go }: { go: (r: Route) => void }) {
           ))}
         </dl>
 
-        {learned && !hideTip && (
-          <div className="mt-8 flex items-start gap-3 rounded-[10px] border border-line bg-surface p-4">
-            <Sparkles className="mt-0.5 size-4 shrink-0 text-moss" aria-hidden />
-            <div className="min-w-0 flex-1 text-[13.5px]">
-              <p className="text-ink">
-                You corrected <span className="font-slab text-[15px] text-muted line-through">{learned.heard}</span> to{" "}
-                <span className="font-slab text-[15px]">{learned.word}</span> {learned.uses} times. Vox now writes it that way.
-              </p>
-              <p className="mt-0.5 text-muted">Learned words live in your dictionary, on this computer only.</p>
-            </div>
-            <button type="button" onClick={() => go({ screen: "dictionary" })} className="h-8 shrink-0 rounded-md px-2.5 text-[13px] text-ink-2 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
-              Review
-            </button>
-            <button type="button" onClick={() => setHideTip(true)} className="h-8 shrink-0 rounded-md px-2.5 text-[13px] text-muted hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
-              Got it
-            </button>
-          </div>
-        )}
 
         <div className="mt-10 flex items-baseline justify-between">
           <h2 className="text-[13px] font-medium text-muted">Recent</h2>
@@ -90,7 +68,7 @@ export function HomeScreen({ go }: { go: (r: Route) => void }) {
                 <button type="button" onClick={() => go({ screen: "history", selected: t.id })} className="min-w-0 text-left">
                   <span className="line-clamp-2 font-slab text-[16.5px] leading-[1.45] text-ink">{cleanText(t.segments)}</span>
                   <span className="mt-1 block text-[12px] text-muted">
-                    {t.app} · {s.modes.find((m) => m.id === t.mode)?.name}
+                    {t.app}
                   </span>
                 </button>
                 <button
