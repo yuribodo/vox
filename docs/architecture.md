@@ -340,10 +340,11 @@ in-browser simulation (`src/vox/demo.ts`) anywhere else or with `?demo`.
 Dictating from a button inside the app must not paste into the app: the
 controller captures whatever window is active at the start. So a take started
 from the app (Dictate, the command palette, `Ctrl+Shift+V`) while one of the
-app's windows is active (`xdotool getactivewindow getwindowpid` names the
-app's process) first hides the main window, then waits up to one second for
-the window manager to activate another window, which becomes the captured
-destination. If none becomes active, the take does not start. Stopping a take
+app's windows is active (`xdotool getwindowpid` of the active window names
+the app's process) first hides the main window, then waits up to one second
+for the window manager to activate another window, which becomes the captured
+destination. If none becomes active, the take does not start and the main
+window comes back. Stopping a take
 from the app needs nothing: the destination was fixed at the start. The one
 exception is setup's practice step, which starts takes with the main window
 active on purpose so the text lands in its own practice field. `Super+V`

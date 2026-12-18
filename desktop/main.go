@@ -43,7 +43,12 @@ func (a *App) Toggle(here bool) error {
 	if here {
 		return a.b.Toggle()
 	}
-	return a.b.ToggleAway(func() { a.win.Hide() })
+	hidden := false
+	err := a.b.ToggleAway(func() { hidden = true; a.win.Hide() })
+	if err != nil && hidden {
+		a.win.Show() // no take started: don't leave the user without the window
+	}
+	return err
 }
 func (a *App) Cancel() error                                      { return a.b.Cancel() }
 func (a *App) SetMic(id string) error                             { return a.b.SetMic(id) }
