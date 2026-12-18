@@ -1,4 +1,4 @@
-import { Copy, CornerDownLeft, Search, Trash2 } from "lucide-react"
+import { Copy, Search, Trash2 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Kbd } from "@/components/kbd"
 import { TranscriptText } from "@/components/transcript-text"
@@ -23,7 +23,6 @@ export function HistoryScreen({ route, go }: { route: Route; go: (r: Route) => v
   const selected = list.find((t) => t.id === route.selected) ?? list[0]
 
   const select = (t?: Transcript) => t && go({ screen: "history", selected: t.id })
-  const paste = () => selected && vox.pasteAgain(selected.id)
   const copy = () => {
     if (!selected) return
     void navigator.clipboard?.writeText(cleanText(selected.segments)).catch(() => {})
@@ -49,7 +48,7 @@ export function HistoryScreen({ route, go }: { route: Route; go: (r: Route) => v
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
       const typing = el.matches("input, textarea, select, [contenteditable]")
-      // Buttons keep Enter/Space for themselves; list options are buttons too but Enter there means paste.
+      // Buttons keep Enter/Space for themselves; list options are buttons too but Enter there means copy.
       const control = !typing && !!el.closest("button, a, [role=tab], [role=radio]") && !el.closest('[role="option"]')
       if (e.key === "Escape" && typing) {
         el.blur()
@@ -65,8 +64,7 @@ export function HistoryScreen({ route, go }: { route: Route; go: (r: Route) => v
       if (e.key === "ArrowDown") (e.preventDefault(), select(list[Math.min(list.length - 1, i + 1)]))
       else if (e.key === "ArrowUp") (e.preventDefault(), select(list[Math.max(0, i - 1)]))
       else if (typing || control) return
-      else if (e.key === "Enter") paste()
-      else if (e.key === "c" && e.ctrlKey && !getSelection()?.toString()) copy()
+      else if (e.key === "Enter" || (e.key === "c" && e.ctrlKey && !getSelection()?.toString())) copy()
       else if (e.key === "Delete") remove()
       else if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey && !e.altKey) setView((v) => (v === "changes" ? "pasted" : "changes"))
     }
@@ -165,11 +163,9 @@ export function HistoryScreen({ route, go }: { route: Route; go: (r: Route) => v
           </div>
 
           <footer className="flex h-12 items-center gap-1 border-t border-line bg-surface px-3">
-            <button type="button" onClick={paste} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-md bg-moss px-3 text-[13px] font-medium text-moss-ink">
-              <CornerDownLeft className="size-3.5" aria-hidden /> Paste again <Kbd keys="↵" className="max-md:hidden" />
-            </button>
-            <button type="button" onClick={copy} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-md px-3 text-[13px] text-ink-2 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
-              <Copy className="size-3.5" aria-hidden /> Copy <Kbd keys="Ctrl C" className="max-md:hidden" />
+            {/* Copy, not paste: pasting from here would first have to hide the app to reach another window. */}
+            <button type="button" onClick={copy} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-md bg-moss px-3 text-[13px] font-medium text-moss-ink">
+              <Copy className="size-3.5" aria-hidden /> Copy <Kbd keys="↵" className="max-md:hidden" />
             </button>
             <span className="flex-1" />
             <button type="button" onClick={remove} className="flex h-8 items-center gap-2 whitespace-nowrap rounded-md px-3 text-[13px] text-muted hover:bg-black/[0.04] hover:text-danger dark:hover:bg-white/[0.05]">

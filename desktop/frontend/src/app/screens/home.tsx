@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react"
 import { Kbd } from "@/components/kbd"
 import { cleanText, clock, dayLabel, droppedCount, fixedCount, words } from "@/vox/text"
 import { useVox, vox } from "@/vox/use-vox"
+import { toast } from "../toast"
 import type { Route } from "../nav"
 
 // Typing speed used for "time you didn't type". shortcut: fixed 40 wpm, measure the user's own speed once onboarding has a typing test.
@@ -72,10 +73,13 @@ export function HomeScreen({ go }: { go: (r: Route) => void }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => vox.pasteAgain(t.id)}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(cleanText(t.segments)).catch(() => {})
+                    toast("Copied")
+                  }}
                   className="absolute top-3 right-0 h-7 rounded-md bg-bg px-2 text-[12.5px] text-muted opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-black/[0.04] hover:text-ink dark:hover:bg-white/[0.05]"
                 >
-                  Paste again
+                  Copy
                 </button>
               </div>
             </li>

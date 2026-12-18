@@ -54,12 +54,6 @@ export function Palette({ open, setOpen, go }: { open: boolean; setOpen: (v: boo
             <Kbd keys="Super V" className="ml-auto" />
           </Command.Item>
           {last && (
-            <Command.Item className={item} onSelect={run(() => toast(`Pasted again into the focused window`))}>
-              Paste last transcript again
-              <Kbd keys="Super ⇧ V" className="ml-auto" />
-            </Command.Item>
-          )}
-          {last && (
             <Command.Item className={item} onSelect={run(() => { void navigator.clipboard?.writeText(cleanText(last.segments)).catch(() => {}); toast("Copied the last transcript") })}>
               Copy last transcript
             </Command.Item>
