@@ -5,56 +5,42 @@ export type DictationState = "idle" | "listening" | "transcribing" | "pasted" | 
 
 /**
  * One piece of a transcript as polish.Clean saw it.
- * keep: spoken and kept · drop: removed (filler, repeated sentence) · fix: dictionary rule, `was` is what Whisper heard.
+ * keep: spoken and kept · drop: removed (filler, repeated sentence) · fix: a replacement rule, `was` is what Whisper heard.
  */
 export type Segment = { k: "keep"; t: string } | { k: "drop"; t: string } | { k: "fix"; t: string; was: string }
-
-export type ModeId = "raw" | "message" | "email" | "code" | "terminal"
-
-export type Mode = {
-  id: ModeId
-  name: string
-  apps: string[]
-  does: string
-  auto: boolean
-}
 
 export type Transcript = {
   id: string
   at: string // ISO timestamp with offset, as vox_history.py writes it
   app: string
-  mode: ModeId
   mic: string
   seconds: number
   segments: Segment[]
 }
 
-export type Word = { word: string; source: "added" | "learned"; uses: number; heard?: string }
-export type Snippet = { trigger: string; text: string }
+/** One `heard => wanted` line of ~/.config/vox/replacements.txt (polish.ParseRules). */
+export type Replacement = { heard: string; wanted: string }
 
 export type Mic = { id: string; name: string }
 
 export type Settings = {
-  holdToTalk: boolean
   keepWarm: boolean
   rewrite: boolean
   keepHistory: boolean
   historyLimit: number
   language: string
-  overlayPosition: "bottom" | "top"
   theme: "system" | "light" | "dark"
 }
 
 export type VoxSnapshot = {
   state: DictationState
   startedAt: number // epoch ms when the current state began (same clock in every window and in Go)
-  mode: ModeId
   micId: string
   mics: Mic[]
-  modes: Mode[]
   history: Transcript[]
-  words: Word[]
-  snippets: Snippet[]
+  /** ~/.config/vox/vocabulary.txt: one name per line, added to Whisper's prompt. */
+  vocabulary: string[]
+  replacements: Replacement[]
   settings: Settings
   error?: string
   last?: Transcript

@@ -5,13 +5,12 @@ import { Palette } from "./palette"
 import { DictionaryScreen } from "./screens/dictionary"
 import { HistoryScreen } from "./screens/history"
 import { HomeScreen } from "./screens/home"
-import { ModesScreen } from "./screens/modes"
 import { SettingsScreen } from "./screens/settings"
 import { WelcomeScreen } from "./screens/welcome"
 import { Sidebar } from "./sidebar"
 import { Toaster } from "./toast"
 
-const SCREENS = ["home", "history", "modes", "dictionary", "settings", "welcome"]
+const SCREENS = ["home", "history", "dictionary", "settings", "welcome"]
 
 function useTheme(pref: "system" | "light" | "dark") {
   const [system, setSystem] = useState(() => (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"))
@@ -67,7 +66,6 @@ export function App() {
       <main className="min-w-0 flex-1 bg-bg">
         {route.screen === "home" && <HomeScreen go={go} />}
         {route.screen === "history" && <HistoryScreen route={route} go={go} />}
-        {route.screen === "modes" && <ModesScreen />}
         {route.screen === "dictionary" && <DictionaryScreen />}
         {route.screen === "settings" && <SettingsScreen go={go} />}
         {route.screen === "welcome" && <WelcomeScreen go={go} theme={theme} />}
