@@ -230,7 +230,12 @@ make desktop     # builds ./vox-desktop in the checkout
   window, so you can bind that command to a Cinnamon custom shortcut. Quit
   from the tray menu.
 - The overlay never takes focus and lets every click through to the window
-  underneath. For now the GTK Flow Bar still appears next to it.
+  underneath. By default the GTK Flow Bar still appears next to it. Add
+  `VOX_UI=app` to `~/.config/vox/env` to show only the app overlay; whenever
+  the app is not running, the shortcuts fall back to the Flow Bar.
+- To start the app with your session, run
+  `./scripts/install-desktop-shortcut.py --autostart` after `make desktop`.
+  `make remove-desktop-shortcut` removes that entry too.
 
 To work on the interface without the engine, run `npm run dev` in
 `desktop/frontend`: in a browser it runs on a simulation. In the app, adding
@@ -515,6 +520,7 @@ notice and keeps using the one-shot binaries.
 | `VOX_WARM_IDLE` | `10` | Minutes without dictation before the warm servers exit |
 | `VOX_TELEMETRY` | off | `otlp` or `console` turns on OpenTelemetry traces; see [Telemetry](docs/telemetry.md) |
 | `VOX_TELEMETRY_CAPTURE_CONTENT` | off | `true` adds transcript text and the destination window to those traces |
+| `VOX_UI` | Flow Bar | `app` shows the desktop app overlay instead of the GTK Flow Bar while `vox-desktop` runs; see [Desktop app](#desktop-app-preview) |
 
 The desktop shortcut also reads `VOX_` variables from `~/.config/vox/env`, one
 `NAME=value` per line, on every press: Cinnamon starts shortcuts with the

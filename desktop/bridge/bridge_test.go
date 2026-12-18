@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -285,5 +286,24 @@ func TestMicsAndActions(t *testing.T) {
 	write(t, filepath.Join(runtime, "desktop-source.json"), `{}`)
 	if got := collect(b)[EventMic]; len(got) != 1 {
 		t.Fatalf("mic events = %v", got)
+	}
+}
+
+func TestAnnounceHoldsAppLock(t *testing.T) {
+	_, runtime := fakeEngine(t)
+	os.RemoveAll(runtime) // the app may start before any dictation made it
+	b := New(t.TempDir())
+	must(t, b.Announce())
+
+	info, err := os.Stat(runtime)
+	must(t, err)
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("runtime dir mode = %v", info.Mode().Perm())
+	}
+	f, err := os.Open(filepath.Join(runtime, AppLock))
+	must(t, err)
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != syscall.EWOULDBLOCK {
+		t.Fatalf("lock not held: %v", err)
 	}
 }

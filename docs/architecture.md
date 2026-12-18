@@ -44,7 +44,8 @@ between dictations and exits after 10 idle minutes.
 3. It captures the active X11 window ID and human-readable window title.
 4. It writes `desktop-target.json` atomically with `0600` permissions.
 5. It resolves and persists PipeWire's current default capture source.
-6. It publishes the `starting` state and launches the non-focusable Flow Bar.
+6. It publishes the `starting` state and launches the non-focusable Flow Bar,
+   unless the app overlay takes over (see [Desktop bridge](#desktop-bridge)).
 7. `vox toggle --source <node> --output <runtime>/desktop-transcript.txt`
    starts `pw-record` in a new process group on that explicit source.
 8. `recording.json` persists the recorder PID, Linux process start ticks, audio
@@ -214,6 +215,7 @@ The default runtime root is `${XDG_RUNTIME_DIR}/vox`. If
 | `desktop-overlay.log` | GTK startup/runtime diagnostics | Appended across sessions |
 | `desktop-toggle.lock` | Serializes shortcut controllers | Persistent empty lock file |
 | `desktop-overlay.lock` | Ensures a single Flow Bar observer | Persistent empty lock file |
+| `desktop-app.lock` | Held by `vox-desktop` while it runs | Persistent empty lock file |
 
 The runtime directory must be a real directory owned by the current user and is
 forced to mode `0700`; sensitive JSON and transcript files are mode `0600`.
@@ -252,8 +254,8 @@ Unlike the runtime directory, this file persists across reboots.
 
 `desktop/bridge` is a separate Go module, so the root module and CI never need
 the desktop toolkit. It polls the runtime files about 30 times a second and
-emits `state`, `level`, `history`, `config`, and `mic` events for the UI. It
-writes no runtime state itself:
+emits `state`, `level`, `history`, `config`, and `mic` events for the UI. Its
+only runtime file is `desktop-app.lock` (below); otherwise:
 
 - toggle, paste-last, cancel, and microphone changes run
   `vox-desktop-toggle.sh` (no flag, `--paste-last`, `--cancel`,
@@ -276,7 +278,17 @@ window, which hides instead of closing, and the overlay, shown while the state
 is not idle. The overlay is frameless, transparent, kept above, out of the
 taskbar, never focused, and has an empty input shape, like the Flow Bar, so it
 cannot take the keyboard or a click from the captured destination. One
-instance runs per session; starting another reopens the main window. The
+instance runs per session; starting another reopens the main window.
+
+The app holds an exclusive `flock` on `desktop-app.lock` (`0600`, in the
+runtime directory) for as long as it runs; the kernel drops it when the
+process exits, so a crash cannot leave a stale claim. With `VOX_UI=app` in
+`~/.config/vox/env`, the controller skips the Flow Bar only when a
+non-blocking `flock` on that file reports it busy. A missing, free, or
+unreadable lock starts the Flow Bar as before, so a press is never silent.
+Without `VOX_UI=app` the Flow Bar always starts. The shortcut installer's
+`--autostart` flag adds `vox-desktop.desktop` to
+`${XDG_CONFIG_HOME:-~/.config}/autostart`; `--remove` deletes it. The
 frontend picks its engine at load: `src/vox/engine.ts` inside the app, the
 in-browser simulation (`src/vox/demo.ts`) anywhere else or with `?demo`.
 

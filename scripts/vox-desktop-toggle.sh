@@ -28,6 +28,7 @@ readonly source_file="${runtime_root}/desktop-source.json"
 readonly transcript_file="${runtime_root}/desktop-transcript.txt"
 readonly command_log="${runtime_root}/desktop-command.log"
 readonly overlay_log="${runtime_root}/desktop-overlay.log"
+readonly app_lock="${runtime_root}/desktop-app.lock"
 
 if [[ -L "$runtime_root" ]]; then
   printf 'vox: refusing symlink runtime directory: %s\n' "$runtime_root" >&2
@@ -90,7 +91,20 @@ capture_default_source() {
   write_source "$source_json"
 }
 
+# vox-desktop holds this lock while it runs. Only a busy lock (exit 75) counts:
+# a missing or unreadable file must not hide the Flow Bar.
+app_running() {
+  local status=0
+  [[ -f "$app_lock" && ! -L "$app_lock" ]] || return 1
+  flock -n -E 75 8 8<"$app_lock" 2>/dev/null || status=$?
+  [[ "$status" -eq 75 ]]
+}
+
 launch_overlay() {
+  # With VOX_UI=app the app's overlay shows the state; without it, the Flow Bar.
+  if [[ "${VOX_UI:-}" == "app" ]] && app_running; then
+    return 0
+  fi
   setsid -f python3 "$overlay_script" --runtime-dir "$runtime_root" 9>&- >>"$overlay_log" 2>&1
 }
 
