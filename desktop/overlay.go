@@ -33,9 +33,9 @@ import (
 )
 
 const (
-	overlayWidth  = 480 // the 440 px card plus room for its shadow
+	overlayWidth  = 520 // the 440 px card plus 40 px each side for its shadow
 	overlayHeight = 320
-	overlayMargin = 24 // above the bottom of the work area
+	overlayMargin = 0 // the page already keeps the card 48 px above the window's bottom
 	// Hiding waits for the card's exit animation (src/overlay/overlay.tsx).
 	overlayExit = 700 * time.Millisecond
 )

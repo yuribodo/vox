@@ -126,7 +126,7 @@ func main() {
 	app.SystemTray.New().SetIcon(icon).SetMenu(menu).OnClick(open)
 
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		ov.update(b.Snapshot().State) // Run emits only changes
+		ov.update(overlayState(b.Snapshot())) // Run emits only changes
 		// Tells the controller to leave the Flow Bar to this overlay (VOX_UI=app).
 		go func() {
 			if err := b.Announce(); err != nil {
@@ -135,8 +135,8 @@ func main() {
 		}()
 		go b.Run(app.Context(), func(e bridge.Event) {
 			app.Event.Emit(e.Name, e.Data)
-			if e.Name == bridge.EventState {
-				ov.update(e.Data.(bridge.StateEvent).State)
+			if e.Name == bridge.EventState || e.Name == bridge.EventConfig {
+				ov.update(overlayState(b.Snapshot()))
 			}
 		})
 	})
@@ -144,4 +144,19 @@ func main() {
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// overlayState is the state the overlay shows: idle unless VOX_UI=app, the
+// setting that makes the controller leave the Flow Bar to this overlay; with
+// both on screen the user would see two overlays for one dictation. As in
+// load_vox_env, a variable already in the environment wins over the file.
+func overlayState(s bridge.Snapshot) bridge.State {
+	ui, set := os.LookupEnv("VOX_UI")
+	if !set {
+		ui = s.Config["VOX_UI"]
+	}
+	if ui != "app" {
+		return bridge.Idle
+	}
+	return s.State
 }

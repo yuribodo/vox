@@ -28,3 +28,24 @@ func TestOverlayHidesAfterExitUnlessADictationStarts(t *testing.T) {
 		t.Fatalf("hidden %d; want 1", hidden.Load())
 	}
 }
+
+func TestOverlayOnlyWithVoxUIApp(t *testing.T) {
+	snap := func(ui string) bridge.Snapshot {
+		s := bridge.Snapshot{Config: map[string]string{}}
+		s.State = bridge.Listening
+		if ui != "" {
+			s.Config["VOX_UI"] = ui
+		}
+		return s
+	}
+	if got := overlayState(snap("app")); got != bridge.Listening {
+		t.Fatalf("VOX_UI=app in the env file: %v", got)
+	}
+	if got := overlayState(snap("")); got != bridge.Idle {
+		t.Fatalf("no VOX_UI: the Flow Bar shows it, the overlay must stay idle, got %v", got)
+	}
+	t.Setenv("VOX_UI", "flowbar") // the environment wins over the file, like load_vox_env
+	if got := overlayState(snap("app")); got != bridge.Idle {
+		t.Fatalf("VOX_UI from the environment ignored: %v", got)
+	}
+}
