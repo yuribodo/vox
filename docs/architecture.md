@@ -32,6 +32,7 @@ between dictations and exits after 10 idle minutes.
 | X11 paste helper | `scripts/paste-x11.py` | Reactivate the captured window, paste without Enter, and restore clipboard content |
 | History store | `scripts/vox_history.py` | Private, locked transcript history: append, list, delete, clear |
 | History window | `scripts/vox-history-window.py` | Search, paste, copy, and delete history entries |
+| Desktop bridge | `desktop/bridge` (own Go module) | Read runtime state, level, history, microphones and settings for the desktop UI; act only through the controller and helpers above |
 | Shortcut installer | `scripts/install-desktop-shortcut.py` | Manage Cinnamon GSettings bindings idempotently |
 
 ## Desktop dictation path
@@ -143,6 +144,13 @@ no-op while Vox is recording (`recording.json` exists) or busy (another
 controller holds the lock while transcribing or pasting), so it can neither
 interrupt a dictation nor replace the `recording` Flow Bar state.
 
+### Cancel (`--cancel`)
+
+`vox-desktop-toggle.sh --cancel` takes the controller lock and, when a
+recording exists, runs `vox cancel` (the same discard as a microphone switch),
+deletes `desktop-target.json`, and publishes `idle`, which closes the Flow Bar.
+Without a recording it does nothing.
+
 ### History window (`Super+Alt+V`)
 
 `vox-desktop-toggle.sh --history` follows the same rules as `--paste-last`
@@ -204,6 +212,7 @@ not redirect the final text.
 | `processing` | Audio is finalizing or local inference is running | `done` or `error` |
 | `done` | Text was pasted without submission | Overlay exits after 1.2 seconds |
 | `error` | The action was safe but could not complete | Overlay exits after 4.5 seconds |
+| `idle` | The recording was cancelled and discarded | Overlay exits at once |
 
 Only one recording state is allowed per user runtime directory. An exclusive
 creation of `recording.json` rejects competing sessions, while the controller
@@ -261,6 +270,33 @@ they can contain sensitive data and would outlive the session.
   file.
 
 Unlike the runtime directory, this file persists across reboots.
+
+## Desktop bridge
+
+`desktop/bridge` is a separate Go module, so the root module and CI never need
+the desktop toolkit. It polls the runtime files about 30 times a second and
+emits `state`, `level`, `history`, `config`, and `mic` events for the UI. It
+writes no runtime state itself:
+
+- toggle, paste-last, cancel, and microphone changes run
+  `vox-desktop-toggle.sh` (no flag, `--paste-last`, `--cancel`,
+  `--select-source ID`), so they share the controller lock and its rules;
+- history is listed, deleted, and cleared in Go, compatible with
+  `vox_history.py`: the same file and ids, the same `flock` on
+  `history.lock` (so Go and Python writers serialize), the same checks on
+  the private directory and files, and the same atomic `0600` rewrite. A test
+  runs both stores against one file;
+- the microphone list runs `vox_audio_sources.py` with a `python3` from
+  `/usr/bin` or `/usr/local/bin` that is root-owned and not writable by
+  others, never one found through `PATH`;
+- the level is the RMS of the last 4 KiB of the WAV named in `recording.json`,
+  read only inside the runtime directory, as the Flow Bar computes it;
+- settings are `VOX_*` lines in `~/.config/vox/env`, parsed like
+  `load_vox_env`. A write replaces one key, keeps every other line, and
+  renames a `0600` temporary file over the original. It refuses a file the
+  loader would ignore, so lines others could write never become trusted.
+
+The bridge logs nothing, and its errors never include transcript text.
 
 ## ASR boundary
 
