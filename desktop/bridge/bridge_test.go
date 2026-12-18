@@ -208,6 +208,9 @@ func TestReadEnvIgnoresUnsafeFile(t *testing.T) {
 	if got := readEnv(path); len(got) != 0 {
 		t.Fatalf("world-writable env file was read: %v", got)
 	}
+	if err := writeEnv(path, "VOX_THREADS", nil); err == nil {
+		t.Fatal("world-writable env file was rewritten as a trusted one")
+	}
 }
 
 const (
@@ -265,12 +268,11 @@ func TestMicsAndActions(t *testing.T) {
 		t.Fatalf("mics = %+v", mics)
 	}
 
-	ctx := context.Background()
-	must(t, b.Toggle(ctx))
-	must(t, b.PasteLast(ctx))
-	must(t, b.Cancel(ctx))
-	must(t, b.SetMic(ctx, "41"))
-	if err := b.SetMic(ctx, "41; rm"); err == nil {
+	must(t, b.Toggle())
+	must(t, b.PasteLast())
+	must(t, b.Cancel())
+	must(t, b.SetMic("41"))
+	if err := b.SetMic("41; rm"); err == nil {
 		t.Fatal("bad mic id accepted")
 	}
 	data, err := os.ReadFile(filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "controller-args"))

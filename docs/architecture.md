@@ -264,7 +264,8 @@ writes no runtime state itself:
   read only inside the runtime directory, as the Flow Bar computes it;
 - settings are `VOX_*` lines in `~/.config/vox/env`, parsed like
   `load_vox_env`. A write replaces one key, keeps every other line, and
-  renames a `0600` temporary file over the original.
+  renames a `0600` temporary file over the original. It refuses a file the
+  loader would ignore, so lines others could write never become trusted.
 
 The bridge logs nothing, and its errors never include transcript text.
 

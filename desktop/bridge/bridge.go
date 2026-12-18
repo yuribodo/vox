@@ -10,7 +10,7 @@
 //	b := bridge.New(scriptsDir) // scriptsDir holds vox-desktop-toggle.sh and its helpers
 //	snap := b.Snapshot()        // the full state, for the first render
 //	go b.Run(ctx, emit)         // then every change, about 30 times a second
-//	b.Toggle(ctx)               // actions; their effect arrives as events
+//	b.Toggle()                  // actions; their effect arrives as events
 //
 // Event payloads mirror desktop/frontend/src/vox/types.ts where the engine
 // has the data; see the type comments for where it does not.
@@ -147,22 +147,22 @@ func (b *Bridge) Run(ctx context.Context, emit func(Event)) {
 
 // Toggle starts or finishes a dictation, as the Super+V shortcut does. The
 // controller pastes into the window that is active when recording starts.
-func (b *Bridge) Toggle(ctx context.Context) error { return b.controller(ctx) }
+func (b *Bridge) Toggle() error { return b.controller() }
 
 // PasteLast pastes the newest history entry into the active window.
-func (b *Bridge) PasteLast(ctx context.Context) error { return b.controller(ctx, "--paste-last") }
+func (b *Bridge) PasteLast() error { return b.controller("--paste-last") }
 
 // Cancel discards the current recording without transcribing it.
-func (b *Bridge) Cancel(ctx context.Context) error { return b.controller(ctx, "--cancel") }
+func (b *Bridge) Cancel() error { return b.controller("--cancel") }
 
 var micID = regexp.MustCompile(`^[0-9]+$`)
 
 // SetMic makes the source the default; a recording in progress restarts on it.
-func (b *Bridge) SetMic(ctx context.Context, id string) error {
+func (b *Bridge) SetMic(id string) error {
 	if !micID.MatchString(id) {
 		return errors.New("invalid microphone id")
 	}
-	return b.controller(ctx, "--select-source", id)
+	return b.controller("--select-source", id)
 }
 
 var historyID = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -332,10 +332,12 @@ func (b *Bridge) readMics(ctx context.Context) (MicEvent, error) {
 }
 
 // controller runs vox-desktop-toggle.sh. It exits 0 without acting when
-// another press holds the controller lock.
-func (b *Bridge) controller(ctx context.Context, args ...string) error {
-	cmd := exec.CommandContext(ctx, filepath.Join(b.scripts, "vox-desktop-toggle.sh"), args...)
-	cmd.Env = b.env()
+// another press holds the controller lock. It is not tied to a context: a
+// kill mid-dictation would skip the paste and leave the status "processing".
+// It reads ~/.config/vox/env itself, so it gets no copy of Config, which
+// could be a poll older than the file.
+func (b *Bridge) controller(args ...string) error {
+	cmd := exec.Command(filepath.Join(b.scripts, "vox-desktop-toggle.sh"), args...)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("vox-desktop-toggle.sh %v: %w", args, err)
 	}

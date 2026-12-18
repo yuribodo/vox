@@ -124,10 +124,7 @@ var (
 func readEnv(path string) map[string]string {
 	config := map[string]string{}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
-		return config
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+	if err != nil || !private(info) {
 		return config
 	}
 	data, err := os.ReadFile(path)
@@ -144,6 +141,13 @@ func readEnv(path string) map[string]string {
 	return config
 }
 
+// private is load_vox_env's trust check: a regular file of the user's that
+// others cannot write.
+func private(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && info.Mode().IsRegular() && info.Mode().Perm()&0o022 == 0 && int(st.Uid) == os.Getuid()
+}
+
 // writeEnv sets (value != nil) or removes key, keeping every other line, and
 // replaces the file atomically with a 0600 copy.
 func writeEnv(path, key string, value *string) error {
@@ -157,8 +161,9 @@ func writeEnv(path, key string, value *string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-		return errors.New("refusing to replace a settings file that is not a regular file")
+	// Rewriting an untrusted file as 0600 would make the loader trust its lines.
+	if info, err := os.Lstat(path); err == nil && !private(info) {
+		return errors.New("refusing to rewrite a settings file that is not yours or is writable by others")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
