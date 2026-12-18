@@ -393,8 +393,8 @@ export function DitherBot({
     const th = st.think
     // Reading what you said: eyes drop a cell and sweep left to right along a line, then return. Static under reduced motion.
     const read = reduce.current ? 0.9 : (t * 0.75) % 1
-    const ex = th > 0.5 ? Math.round((read - 0.5) * 2.9) : 0
-    const ey = th > 0.5 ? 1 : 0
+    const gazeX = th > 0.5 ? Math.round((read - 0.5) * 2.9) : 0
+    const gazeY = th > 0.5 ? 1 : 0
     const alpha = (k: number) => {
       const sx = Math.round(cx + dx * k)
       const sy = Math.round(cy + dy * k)
@@ -445,7 +445,7 @@ export function DitherBot({
           const h = Math.max(1, ey - st.eyes.top)
           return v >= ey - h + lid * 2 * h
         }
-        const eyeHole = (u: number, v: number) => hole(u - ex, v - ey)
+        const eyeHole = (u: number, v: number) => hole(u - gazeX, v - gazeY)
         // Eyes are hard holes, framed by one ring of solid dots so dither never eats them.
         if (eyeHole(sx, sy)) return 0
         // Angry brows: two holes slanting down toward the nose, just above the eyes.
