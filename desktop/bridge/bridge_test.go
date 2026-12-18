@@ -121,12 +121,16 @@ func wav(t *testing.T, path string, sample int16, count int) {
 	write(t, path, string(data))
 }
 
-func TestLevelIsRMSOfTheWAVTail(t *testing.T) {
+func TestLevelIsLoudnessOfTheWAVTail(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "recording-1.wav")
-	wav(t, path, -3100, 8000)
-	if got := wavLevel(dir, path); math.Abs(got-0.5) > 1e-9 {
+	wav(t, path, -583, 8000) // -35 dBFS, ordinary speech
+	if got := wavLevel(dir, path); math.Abs(got-0.5) > 1e-3 {
 		t.Fatalf("level = %v, want 0.5", got)
+	}
+	wav(t, path, 10, 8000) // -70 dBFS, a quiet room
+	if got := wavLevel(dir, path); got != 0 {
+		t.Fatalf("quiet level = %v, want 0", got)
 	}
 	wav(t, path, 32767, 100)
 	if got := wavLevel(dir, path); got != 1 {
@@ -146,9 +150,9 @@ func TestLevelEventsWhileListening(t *testing.T) {
 	scripts, runtime := fakeEngine(t)
 	b := New(scripts)
 	audio := filepath.Join(runtime, "recording-1.wav")
-	wav(t, audio, 3100, 2000)
+	wav(t, audio, 583, 2000)
 	write(t, filepath.Join(runtime, "recording.json"), `{"audio_path":"`+audio+`","started_at":"2026-12-17T10:00:00Z"}`)
-	if got := collect(b)[EventLevel]; len(got) != 1 || math.Abs(got[0].(float64)-0.5) > 1e-9 {
+	if got := collect(b)[EventLevel]; len(got) != 1 || math.Abs(got[0].(float64)-0.5) > 1e-3 {
 		t.Fatalf("level events = %v", got)
 	}
 	os.Remove(filepath.Join(runtime, "recording.json"))

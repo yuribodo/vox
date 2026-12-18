@@ -110,7 +110,18 @@ func wavLevel(dir, path string) float64 {
 		sample := float64(int16(binary.LittleEndian.Uint16(data[2*i:])))
 		sum += sample * sample
 	}
-	return math.Min(1, math.Sqrt(sum/float64(samples))/6200)
+	return loudness(math.Sqrt(sum / float64(samples)))
+}
+
+// loudness maps an RMS to 0..1 on a decibel scale, so a quiet room reads 0, speech
+// about half and a shout 1: on a linear scale normal speech barely moved the meter.
+func loudness(rms float64) float64 {
+	const floor, top = -58.0, -12.0 // dBFS
+	if rms <= 0 {
+		return 0
+	}
+	db := 20 * math.Log10(rms/32768)
+	return math.Max(0, math.Min(1, (db-floor)/(top-floor)))
 }
 
 var (

@@ -109,7 +109,8 @@ export class DemoVox {
   level = () => {
     if (this.snap.state !== "listening") return 0
     const v = level((Date.now() - this.snap.startedAt) / 1000)
-    return this.script === "neutral" ? v : Math.min(1, v * SCRIPTED[this.script].gain + (this.script === "shout" ? 0.25 : 0))
+    // Speech sits near the middle of the engine's decibel scale.
+    return this.script === "neutral" ? Math.min(1, v * 1.4) : Math.min(1, v * SCRIPTED[this.script].gain + (this.script === "shout" ? 0.4 : 0))
   }
   private pick = () => (this.script === "neutral" ? SAMPLES[this.sample % SAMPLES.length] : SCRIPTED[this.script].sample)
   /** Demo only: start a take spoken a certain way. */
@@ -172,6 +173,8 @@ export class DemoVox {
     if (s === "listening") this.go("transcribing")
     else if (s !== "transcribing") this.go("listening", { error: undefined })
   }
+  /** The app's overlay window follows the card; a browser has no window to fit. */
+  fitOverlay = (_height: number) => {}
   cancel = () => {
     if (this.snap.state === "listening") this.go("idle", { live: undefined })
   }

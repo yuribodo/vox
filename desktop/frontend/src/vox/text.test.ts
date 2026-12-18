@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { cleanText, dayLabel, droppedCount, duration, rawText, wordCount } from "./text.ts"
+import { cleanText, dayLabel, droppedCount, duration, hear, rawText, wordCount, type Heard } from "./text.ts"
 import type { Segment } from "./types.ts"
 
 const segs: Segment[] = [
@@ -36,4 +36,27 @@ test("text inside a segment is never rewritten", () => {
   assert.equal(cleanText([{ k: "keep", t: "git add ." }]), "git add .")
   assert.equal(cleanText([{ k: "keep", t: "Best,\nM." }]), "Best,\nM.")
   assert.equal(cleanText([{ k: "keep", t: "ship it " }, { k: "drop", t: "uh" }, { k: "keep", t: " today" }]), "ship it today")
+})
+
+test("live words settle once two passes agree, and never change after", () => {
+  let h = hear({ done: [], tail: [] }, "deploy to")
+  assert.deepEqual(h, { done: [], tail: ["deploy", "to"] })
+  h = hear(h, "deploy the")
+  assert.deepEqual(h, { done: ["deploy"], tail: ["the"] })
+  h = hear(h, "Deploy the staging")
+  assert.deepEqual(h, { done: ["deploy", "the"], tail: ["staging"] })
+  // The first word is rewritten in a later pass: what settled stays.
+  h = hear(h, "Redeploy the staging server")
+  assert.deepEqual(h.done, ["deploy", "the", "staging"])
+  assert.deepEqual(h.tail, ["server"])
+})
+
+test("live words follow the 15 s window as it slides past the start of the take", () => {
+  let h: Heard = { done: "one two three four five six".split(" "), tail: ["seven"] }
+  h = hear(h, "four five six seven eight")
+  assert.deepEqual(h.done.slice(-2), ["six", "seven"])
+  assert.deepEqual(h.tail, ["eight"])
+  h = hear(h, "six seven eight nine")
+  assert.deepEqual(h.done.slice(-2), ["seven", "eight"])
+  assert.deepEqual(h.tail, ["nine"])
 })

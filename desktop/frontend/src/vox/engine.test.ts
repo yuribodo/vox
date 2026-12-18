@@ -101,13 +101,15 @@ test("engine: the dictionary comes from the files, newest first; edits go to the
   assert.deepEqual([vox.get().vocabulary, vox.get().replacements], [[], []])
 })
 
-test("engine: live words are the partial text, all shown", async () => {
+test("engine: live words are all shown; the ones two passes agree on are settled", async () => {
   const { vox, emit } = await fake({ live: "hello" })
-  assert.deepEqual(vox.get().live, { segments: [{ k: "keep", t: "hello" }], shown: 1 })
+  assert.deepEqual(vox.get().live, { segments: [{ k: "keep", t: "hello" }], shown: 1, settled: 0 })
   emit("live", "hello there  friend ")
-  assert.equal(vox.get().live?.shown, 3)
+  assert.deepEqual(vox.get().live, { segments: [{ k: "keep", t: "hello there friend" }], shown: 3, settled: 1 })
   emit("live", "")
   assert.equal(vox.get().live, undefined)
+  emit("live", "next take")
+  assert.equal(vox.get().live?.settled, 0) // a new take starts from nothing
 })
 
 test("engine: dictating pastes elsewhere, except during setup practice", async () => {

@@ -36,7 +36,8 @@ export function wordsMood(text: string, window = 10): "angry" | "praise" | null 
 /** Words win over volume: an angry shout is angry, a loud "thank you!" is praise. */
 export function voiceMood(words: "angry" | "praise" | null, loudness: number, speaking: boolean): VoiceMood {
   if (words) return words
-  if (loudness > 0.72) return "shout"
-  if (speaking && loudness < 0.16) return "whisper"
+  // The level is on a decibel scale (bridge loudness): speech ~0.5, a whisper under ~0.28, a shout over ~0.82.
+  if (loudness > 0.82) return "shout"
+  if (speaking && loudness < 0.28) return "whisper"
   return "neutral"
 }

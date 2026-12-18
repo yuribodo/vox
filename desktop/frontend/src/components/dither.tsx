@@ -262,13 +262,13 @@ function updateBot(st: BotState, io: BotInput) {
 function updateMeter(st: BotState, target: number, t: number, dt: number) {
   st.l += (target - st.l) * (1 - Math.exp(-dt / (target > st.l ? 0.03 : 0.16)))
   st.slow += (target - st.slow) * (1 - Math.exp(-dt / 0.4))
-  if (target > 0.14) st.voiced = t
+  if (target > 0.18) st.voiced = t
   const talking = t - st.voiced < 1 ? 1 : 0
   st.awake += (talking - st.awake) * (1 - Math.exp(-dt / (talking ? 0.1 : 0.5)))
   if (st.step < 2 && st.slow > STEP_UP[st.step]) st.step++
   else if (st.step > 0 && st.slow < STEP_DOWN[st.step - 1]) st.step--
   // A syllable: a rising edge above speaking level kicks a spring (ω 26 rad/s, ζ 0.35: one soft overshoot).
-  if (st.l > 0.3 && st.l - st.prev > 0.6 * dt && t - st.emitted > 0.18) {
+  if (st.l > 0.4 && st.l - st.prev > 0.6 * dt && t - st.emitted > 0.18) {
     st.vel += 9 * Math.min(1, st.l)
     st.emitted = t
   }

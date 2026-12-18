@@ -27,6 +27,10 @@ const FULL = "inset(0px 0px 0px 0px round 16px)"
 const fold = (w: number, h: number) => `inset(0px ${w - 84}px ${h - 84}px 0px round 16px)`
 const SHIMMER = { duration: 1.4, startOnView: false, color: "#6b7079", shimmerColor: "#ededef" } as const
 
+// The app's overlay window can't show an exit: WebKitGTK never clears what turns transparent there, so a card fading
+// or folding out stays on screen until the window hides (overlay.go). In the app the card leaves at once.
+const IN_APP = location.protocol === "wails:"
+
 const TONE: Record<VoxSnapshot["state"], Tone> = { idle: "ink", listening: "ink", transcribing: "ink", pasted: "moss", error: "rec" }
 
 /**
@@ -52,7 +56,9 @@ export function Overlay({ variant }: { variant: Variant }) {
     return () => clearTimeout(id)
   }, [visible, unfold])
   const exit = (from: VoxSnapshot["state"]) =>
-    reduce
+    IN_APP
+      ? { opacity: 0, transition: { duration: 0 } }
+      : reduce
       ? { opacity: 0, transition: { duration: 0.14 } }
       : from === "pasted" && unfold && win.current
         ? {
@@ -70,7 +76,6 @@ export function Overlay({ variant }: { variant: Variant }) {
           <motion.div
             key="window"
             ref={win}
-            layout={!reduce}
             role="status"
             aria-live="polite"
             initial={reduce ? { opacity: 0 } : unfold ? { opacity: 0, clipPath: fold(440, 124) } : { opacity: 0, y: 10, scale: 0.96, filter: "blur(6px)" }}
@@ -79,7 +84,7 @@ export function Overlay({ variant }: { variant: Variant }) {
             exit="exit"
             variants={{ exit }}
             custom={last.current.state}
-            transition={unfold ? { opacity: { duration: 0.12 }, clipPath: { ...MORPH, duration: 0.38, delay: 0.06 }, layout: MORPH } : { ...ENTER, layout: MORPH }}
+            transition={unfold ? { opacity: { duration: 0.12 }, clipPath: { ...MORPH, duration: 0.38, delay: 0.06 } } : ENTER}
             // Unfolding variants animate their clip; the others hold one that matches the radius.
             style={{ borderRadius: pill ? 26 : 16, ...(unfold ? {} : { clipPath: `inset(0px round ${pill ? 26 : 16}px)` }) }}
             className={cn(
@@ -104,7 +109,7 @@ function Words({ s, lines, className, empty }: { s: VoxSnapshot; lines: number; 
   const resolved = s.state === "pasted" && !!s.last
   const segments = resolved ? s.last!.segments : s.live?.segments
   if (!segments || (!resolved && !s.live?.shown)) return <p className={cn("text-[14px] text-faint", className)}>{empty}</p>
-  return <LiveText segments={segments} shown={s.live?.shown ?? 0} resolved={resolved} lines={resolved ? 4 : lines} className={className} />
+  return <LiveText segments={segments} shown={s.live?.shown ?? 0} settled={s.live?.settled} resolved={resolved} lines={resolved ? 4 : lines} className={className} />
 }
 
 /* A ---------------------------------------------------------------------------------------- */
@@ -194,6 +199,10 @@ function Companion({ s, avatar, gone }: { s: VoxSnapshot; avatar: "bot" | "face"
             >
               <StateLabel s={s} />
             </motion.span>
+            {/* How much it hears, over the last ~2 s: the old Flow Bar's bars, in dots. */}
+            {(s.state === "listening" || s.state === "transcribing") && (
+              <DitherWave level={vox.level} frozen={s.state === "transcribing"} tone="ink" cell={2} className="mx-2 h-4 min-w-0 flex-1" />
+            )}
             <span className="flex-1" />
             <Elapsed since={s.startedAt} running={s.state === "listening"} hidden={s.state === "pasted" || err} />
           </div>

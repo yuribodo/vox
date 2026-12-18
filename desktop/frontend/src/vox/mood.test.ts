@@ -21,5 +21,6 @@ test("voice: words win over volume; loudness decides the rest", () => {
   assert.equal(voiceMood(null, 0.9, true), "shout")
   assert.equal(voiceMood(null, 0.1, true), "whisper")
   assert.equal(voiceMood(null, 0.1, false), "neutral")
-  assert.equal(voiceMood(null, 0.4, true), "neutral")
+  assert.equal(voiceMood(null, 0.5, true), "neutral")
+  assert.equal(voiceMood(null, 0.75, true), "neutral")
 })
