@@ -63,7 +63,8 @@ export function Overlay({ variant }: { variant: Variant }) {
         : { opacity: 0, y: 6, scale: 0.98, transition: { duration: 0.14, ease: SNAP } }
 
   return (
-    <div data-theme="dark" className="flex flex-col items-center">
+    // The shadow is a drop-shadow on this wrapper, so it follows the card's clip (and its fold) instead of being cut by it.
+    <div data-theme="dark" className="flex flex-col items-center [filter:drop-shadow(0_12px_20px_rgb(0_0_0/0.55))]">
       <AnimatePresence custom={last.current.state}>
         {visible && (
           <motion.div
@@ -73,14 +74,16 @@ export function Overlay({ variant }: { variant: Variant }) {
             role="status"
             aria-live="polite"
             initial={reduce ? { opacity: 0 } : unfold ? { opacity: 0, clipPath: fold(440, 124) } : { opacity: 0, y: 10, scale: 0.96, filter: "blur(6px)" }}
-            animate={unfold ? { opacity: 1, clipPath: FULL, transitionEnd: { clipPath: "none" } } : { opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
+            // The clip stays on: WebKit does not clip a composited child (the avatar canvas) to border-radius with overflow alone.
+            animate={unfold ? { opacity: 1, clipPath: FULL } : { opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
             exit="exit"
             variants={{ exit }}
             custom={last.current.state}
             transition={unfold ? { opacity: { duration: 0.12 }, clipPath: { ...MORPH, duration: 0.38, delay: 0.06 }, layout: MORPH } : { ...ENTER, layout: MORPH }}
-            style={{ borderRadius: pill ? 26 : 16 }}
+            // Unfolding variants animate their clip; the others hold one that matches the radius.
+            style={{ borderRadius: pill ? 26 : 16, ...(unfold ? {} : { clipPath: `inset(0px round ${pill ? 26 : 16}px)` }) }}
             className={cn(
-              "relative max-w-[calc(100vw-24px)] overflow-hidden border text-ink shadow-[0_24px_48px_-16px_rgb(0_0_0/0.7),0_0_0_1px_rgb(0_0_0/0.5)] transition-colors duration-300",
+              "relative max-w-[calc(100vw-24px)] overflow-hidden border text-ink transition-colors duration-300",
               view.state === "error" ? "border-[#4a2422] bg-[#1a1213]" : "border-[#2a2c31] bg-[#141518]",
               pill ? "w-[400px]" : "w-[440px]",
             )}

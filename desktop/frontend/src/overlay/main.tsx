@@ -112,7 +112,8 @@ function Bots() {
 function Bare() {
   useDemoKeys()
   return (
-    <div className="flex min-h-full items-end justify-center pb-3">
+    // pb-12 and the window's side room (overlay.go) leave space for the card's drop-shadow, so the window edge never cuts it.
+    <div className="flex min-h-full items-end justify-center pb-12">
       <Overlay variant={only ?? "bot"} />
     </div>
   )
