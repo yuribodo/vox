@@ -133,11 +133,9 @@ const BOT_STATE = { idle: "default", listening: "default", transcribing: "defaul
 
 const MOOD: Record<VoxSnapshot["state"], Mood> = { idle: "listening", listening: "listening", transcribing: "thinking", pasted: "happy", error: "sad" }
 
-/** Per state, what the avatar itself does. Thinking = dim and breathe in place (no hops), paste = one hop, error = shake. */
+/** Per state, what the avatar itself does: paste = one hop. Thinking is drawn by the avatar itself, at full strength. */
 function avatarMotion(state: VoxSnapshot["state"], reduce: boolean): Pick<HTMLMotionProps<"div">, "animate" | "transition"> {
-  if (reduce) return { animate: { opacity: state === "transcribing" ? 0.6 : 1 }, transition: { duration: 0.2 } }
-  if (state === "transcribing")
-    return { animate: { scale: [1, 0.92, 1], opacity: 0.65, y: 0 }, transition: { scale: { duration: 1.4, ease: "easeInOut", repeat: Infinity }, opacity: { duration: 0.3 } } }
+  if (reduce) return { animate: { opacity: 1 }, transition: { duration: 0.2 } }
   if (state === "pasted") return { animate: { y: [0, -6, 0], scale: 1, opacity: 1 }, transition: { duration: 0.5, ease: [0.34, 1.56, 0.64, 1] as const } }
   return { animate: { y: 0, scale: 1, opacity: 1 }, transition: { duration: 0.24, ease: SNAP } }
 }
@@ -161,8 +159,18 @@ function Companion({ s, avatar, gone }: { s: VoxSnapshot; avatar: "bot" | "face"
       >
         <motion.div className="shrink-0" {...avatarMotion(s.state, reduce)}>
           {avatar === "bot" ? (
-            // "working" hops and squashes the blob out of shape; thinking is carried by avatarMotion instead.
-            <DitherBot level={vox.level} type="blob" state={BOT_STATE[s.state]} tone={TONE[s.state]} size={60} burst={s.state === "pasted" ? s.startedAt : 0} visible={!gone} words={heardMood(s)} />
+            // The library's "working" hops and squashes the blob out of shape; DitherBot draws its own thinking instead.
+            <DitherBot
+              level={vox.level}
+              type="blob"
+              state={BOT_STATE[s.state]}
+              tone={TONE[s.state]}
+              size={60}
+              burst={s.state === "pasted" ? s.startedAt : 0}
+              visible={!gone}
+              words={heardMood(s)}
+              thinking={s.state === "transcribing"}
+            />
           ) : (
             <DitherFace level={vox.level} mood={MOOD[s.state]} tone={TONE[s.state]} size={60} visible={!gone} />
           )}

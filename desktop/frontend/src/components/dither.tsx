@@ -188,7 +188,8 @@ const EYES: Partial<Record<VoiceMood | "happy" | "sleep", [string[], string[]]>>
  * The libraries.dev bot (bot-avatars, MIT), re-rendered as 1-bit dots, and it is the level meter too:
  * its outline swells with your voice and a slow wave travels around it, each syllable pops it on a spring,
  * and after a second of silence it settles back to breathing. The face never moves, so it stays readable.
- * `burst` changing sends one echo of the outline out (the paste). The source canvas stays in the DOM,
+ * `burst` changing sends one echo of the outline out (the paste). `thinking` (Whisper at work) gathers the body in,
+ * chews with a slow wobble, sweeps the eyes as if reading, and orbits three dots. The source canvas stays in the DOM,
  * invisible, because the library pauses itself when offscreen.
  */
 export function DitherBot({
@@ -204,6 +205,7 @@ export function DitherBot({
   words = null,
   sleep = 0,
   feel = null,
+  thinking = false,
   className,
 }: Common & {
   type?: BotAvatarType
@@ -218,13 +220,14 @@ export function DitherBot({
   sleep?: number
   /** Being touched: `happy` while the pointer rests on it, `love` for a click. */
   feel?: "happy" | "love" | null
+  thinking?: boolean
 }) {
   // The mood only reaches React when it changes (tone, headphones); everything per frame stays in the ref.
   const [mood, setMood] = useState<VoiceMood>("neutral")
   const wordsRef = useRef(words)
   wordsRef.current = words
-  const life = useRef({ sleep, feel })
-  life.current = { sleep, feel }
+  const life = useRef({ sleep, feel, thinking })
+  life.current = { sleep, feel, thinking }
   const src = useRef<HTMLCanvasElement>(null)
   const ref = useRef<HTMLCanvasElement>(null)
   // Room for the swell and the echo: 4 cells, which is the gap to the text and the card's padding, so nothing spills.
@@ -252,6 +255,7 @@ export function DitherBot({
     m: 0,
     eyes: { top: 0, l: 0, r: 0, ly: 0, ry: 0, ok: false },
     sleep: 0,
+    think: 0,
     feel: null as "happy" | "love" | null,
     zeds: [] as number[],
     zedAt: 0,
@@ -287,22 +291,29 @@ export function DitherBot({
       st.vel += (-26 * 26 * st.pop - 2 * 0.35 * 26 * st.vel) * dt
       st.pop += st.vel * dt
       if (st.burst !== burst) {
-        if (burst) st.echo = t
+        // The paste: a satisfied pop out of the gathered-in thinking shape, and an echo.
+        if (burst) {
+          st.echo = t
+          st.vel += 8
+        }
         st.burst = burst
       }
       // Mood: a new reading must last 0.5 s to take over, and a mood holds at least 1.2 s, so it never flickers.
-      const next = reactive ? voiceMood(wordsRef.current, st.slow, st.awake > 0.5) : "neutral"
+      // Thinking clears it at once, so the reading face is never a dim whisper or a scowl.
+      const thinking = life.current.thinking ? 1 : 0
+      const next = reactive && !thinking ? voiceMood(wordsRef.current, st.slow, st.awake > 0.5) : "neutral"
       if (next !== st.candidate) {
         st.candidate = next
         st.candidateAt = t
       }
-      if (st.candidate !== st.mood && t - st.candidateAt > 0.5 && t - st.moodAt > 1.2) {
+      if (st.candidate !== st.mood && (thinking || (t - st.candidateAt > 0.5 && t - st.moodAt > 1.2))) {
         st.mood = st.candidate
         st.moodAt = t
         st.m = 0
         setMood(st.mood)
       }
       st.m += (1 - st.m) * (1 - Math.exp(-dt / 0.25))
+      st.think = reduce.current ? thinking : st.think + (thinking - st.think) * (1 - Math.exp(-dt / 0.3))
       // Sleep eases in slowly and snaps out: waking from a nap is a startle (a big pop and an echo).
       const want = life.current.sleep
       if (want === 0 && st.sleep > 0.5) {
@@ -379,6 +390,11 @@ export function DitherBot({
     const dy = y - pc - cy - jy - hop - sink
     const r = Math.hypot(dx, dy)
     const R = bc * 0.45
+    const th = st.think
+    // Reading what you said: eyes drop a cell and sweep left to right along a line, then return. Static under reduced motion.
+    const read = reduce.current ? 0.9 : (t * 0.75) % 1
+    const ex = th > 0.5 ? Math.round((read - 0.5) * 2.9) : 0
+    const ey = th > 0.5 ? 1 : 0
     const alpha = (k: number) => {
       const sx = Math.round(cx + dx * k)
       const sy = Math.round(cy + dy * k)
@@ -386,11 +402,13 @@ export function DitherBot({
     }
     // Inverse warp, edge only: cells past 50% of the radius sample nearer the centre, so the outline grows by `push` cells.
     let push = 0
-    if (reactive && reduce.current) push = st.step * 0.9
+    if (reactive && reduce.current) push = st.step * 0.9 - th * 0.9
     else if (reactive) {
-      const swell = (st.l * st.awake + st.pop) * 2.8 * (0.6 + 0.4 * Math.sin(Math.atan2(dy, dx) * 2 - t * 5.5))
-      push = swell + Math.sin(t * 2.1) * 0.35 * (1 - st.awake)
       const a = Math.atan2(dy, dx)
+      const swell = (st.l * st.awake + st.pop) * 2.8 * (0.6 + 0.4 * Math.sin(a * 2 - t * 5.5))
+      push = swell + Math.sin(t * 2.1) * 0.35 * (1 - st.awake)
+      // Thinking: gathered in by a cell, chewing (a slow in-out) with a lump rolling around the outline.
+      if (th > 0) push = push * (1 - th) + th * (-0.9 + 0.35 * Math.sin(t * 4.2) + 0.35 * Math.sin(a * 2 - t * 2.4))
       if (mood === "shout") push *= 1 + 0.6 * m
       // Angry: the outline bristles into spikes; whisper: the body draws in.
       if (mood === "angry") push += Math.max(0, Math.sin(a * 9 + t * 14)) * 1.3 * m
@@ -409,7 +427,7 @@ export function DitherBot({
         const al = (u: number, v: number) => (u < 0 || v < 0 || u >= st.bw || v >= st.bw ? 0 : d[(v * st.bw + u) * 4 + 3])
         // Mood eyes: hearts when praised, > < when shouted at, half-closed when whispering.
         const sprite = EYES[look]
-        const eyeHole = (u: number, v: number) => {
+        const hole = (u: number, v: number) => {
           if (sprite && st.eyes.ok && (look !== mood || m > 0.3)) {
             for (const [side, ex, ey] of [[0, st.eyes.l, st.eyes.ly], [1, st.eyes.r, st.eyes.ry]] as const) {
               const rows = sprite[side]
@@ -421,12 +439,13 @@ export function DitherBot({
           }
           if (face(u, v) <= 18) return false
           // Lids: half shut when whispering, drooping as it gets sleepy.
-          const lid = Math.max(mood === "whisper" && m > 0.3 ? 0.5 : 0, st.sleep * 0.85)
+          const lid = Math.max(mood === "whisper" && m > 0.3 ? 0.5 : 0, st.sleep * 0.85, th * 0.35)
           if (!lid || !st.eyes.ok) return true
           const ey = u < bc / 2 ? st.eyes.ly : st.eyes.ry
           const h = Math.max(1, ey - st.eyes.top)
           return v >= ey - h + lid * 2 * h
         }
+        const eyeHole = (u: number, v: number) => hole(u - ex, v - ey)
         // Eyes are hard holes, framed by one ring of solid dots so dither never eats them.
         if (eyeHole(sx, sy)) return 0
         // Angry brows: two holes slanting down toward the nose, just above the eyes.
@@ -447,6 +466,12 @@ export function DitherBot({
         return mood === "whisper" ? v * (1 - 0.3 * m) : v
       }
     }
+    // Thinking: three dots orbit just outside the body, like a loader that circles the blob.
+    if (th > 0.02 && reactive)
+      for (let i = 0; i < 3; i++) {
+        const ang = (reduce.current ? -0.6 : t * 2.6) - i * 0.5
+        if (x - pc === Math.round(cx + Math.cos(ang) * (R + 1.8)) && y - pc === Math.round(cy + Math.sin(ang) * (R + 1.8))) return th
+      }
     // Zzz: small pixel Zs drifting up and to the right while it sleeps.
     for (const z of st.zeds) {
       const age = (t - z) / 2.4
@@ -480,7 +505,7 @@ export function DitherBot({
         turn={0.35}
         jumpEvery={0}
         interactive={false}
-        pose={shown !== "neutral" || feel || sleep > 0 ? { yaw: 0, pitch: 0, roll: 0 } : undefined}
+        pose={shown !== "neutral" || feel || sleep > 0 || thinking ? { yaw: 0, pitch: 0, roll: 0 } : undefined}
         highlight={1.6}
         shadow={0.9}
         theme="dark"

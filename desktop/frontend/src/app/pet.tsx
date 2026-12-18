@@ -51,6 +51,7 @@ export function Pet({ size = 60 }: { size?: number }) {
           sleep={sleep}
           feel={busy || sleep > 0 ? null : feel}
           burst={s.state === "pasted" ? s.startedAt : 0}
+          thinking={s.state === "transcribing"}
         />
       </button>
       <p className="text-[12.5px] leading-snug text-muted" aria-live="polite">
