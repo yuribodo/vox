@@ -269,6 +269,17 @@ writes no runtime state itself:
 
 The bridge logs nothing, and its errors never include transcript text.
 
+`vox-desktop` (`desktop/main.go`, built with `make desktop`) is the Wails v3
+app on GTK 3 and WebKitGTK 4.1 that hosts the bridge. It binds the bridge
+actions, forwards its events to every window, and owns two windows: the main
+window, which hides instead of closing, and the overlay, shown while the state
+is not idle. The overlay is frameless, transparent, kept above, out of the
+taskbar, never focused, and has an empty input shape, like the Flow Bar, so it
+cannot take the keyboard or a click from the captured destination. One
+instance runs per session; starting another reopens the main window. The
+frontend picks its engine at load: `src/vox/engine.ts` inside the app, the
+in-browser simulation (`src/vox/demo.ts`) anywhere else or with `?demo`.
+
 ## ASR boundary
 
 The Whisper adapter implements `asr.Transcriber`:

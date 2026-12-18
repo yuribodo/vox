@@ -1,0 +1,118 @@
+//go:build gtk3
+
+// Command vox-desktop is the Vox desktop app: the main window and the
+// recording overlay, both rendering desktop/frontend on top of the bridge.
+//
+// It builds only with -tags gtk3, Wails on GTK 3 and WebKitGTK 4.1 (see
+// `make desktop`), so `go test ./...` here needs neither the toolkit nor a
+// built frontend.
+package main
+
+import (
+	"context"
+	"embed"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"github.com/yuribodo/vox/desktop/bridge"
+)
+
+//go:embed all:frontend/dist
+var dist embed.FS
+
+//go:embed icon.png
+var icon []byte
+
+// App is what the frontend can call (src/vox/engine.ts, by name).
+type App struct{ b *bridge.Bridge }
+
+func (a *App) Snapshot() bridge.Snapshot                          { return a.b.Snapshot() }
+func (a *App) Toggle() error                                      { return a.b.Toggle() }
+func (a *App) Cancel() error                                      { return a.b.Cancel() }
+func (a *App) SetMic(id string) error                             { return a.b.SetMic(id) }
+func (a *App) DeleteHistory(ctx context.Context, id string) error { return a.b.DeleteHistory(ctx, id) }
+func (a *App) ClearHistory(ctx context.Context) error             { return a.b.ClearHistory(ctx) }
+func (a *App) SetConfig(key, value string) error                  { return a.b.SetConfig(key, value) }
+func (a *App) UnsetConfig(key string) error                       { return a.b.UnsetConfig(key) }
+
+func main() {
+	// The binary lives in the checkout, next to the scripts the shortcuts run.
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	scripts := filepath.Join(filepath.Dir(exe), "scripts")
+	if _, err := os.Stat(filepath.Join(scripts, "vox-desktop-toggle.sh")); err != nil {
+		log.Fatalf("vox-desktop must stay in the Vox checkout, next to scripts/: %v", err)
+	}
+	assets, err := fs.Sub(dist, "frontend/dist")
+	if err != nil {
+		log.Fatal(err)
+	}
+	b := bridge.New(scripts)
+
+	var win *application.WebviewWindow
+	open := func() {
+		win.Show()
+		win.Focus()
+	}
+	app := application.New(application.Options{
+		Name:        "Vox",
+		Description: "Private, local dictation",
+		Icon:        icon,
+		Services:    []application.Service{application.NewService(&App{b})},
+		Assets:      application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
+		Linux:       application.LinuxOptions{DisableQuitOnLastWindowClosed: true, ProgramName: "vox-desktop"},
+		// Starting it again (a launcher or a keyboard shortcut) reopens the window.
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID:               "io.github.yuribodo.vox",
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) { open() },
+		},
+	})
+
+	win = app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:      "main",
+		Title:     "Vox",
+		URL:       "/",
+		Width:     1100,
+		Height:    720,
+		MinWidth:  820,
+		MinHeight: 560,
+		Linux:     application.LinuxWindow{Icon: icon},
+	})
+	// Closing only hides it: the app and the overlay keep running.
+	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		win.Hide()
+		e.Cancel()
+	})
+
+	ov := newOverlay(app)
+
+	menu := app.NewMenu()
+	menu.Add("Open Vox").OnClick(func(*application.Context) { open() })
+	menu.AddSeparator()
+	menu.Add("Quit Vox").OnClick(func(*application.Context) { app.Quit() })
+	app.SystemTray.New().SetIcon(icon).SetMenu(menu).OnClick(open)
+
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		ov.update(b.Snapshot().State) // Run emits only changes
+		go b.Run(app.Context(), func(e bridge.Event) {
+			app.Event.Emit(e.Name, e.Data)
+			if e.Name == bridge.EventState {
+				ov.update(e.Data.(bridge.StateEvent).State)
+			}
+		})
+	})
+
+	if err := app.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

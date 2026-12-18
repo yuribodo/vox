@@ -211,6 +211,31 @@ The installer and remover are idempotent. They manage only the four Vox custom
 keybindings, and the installer refuses to replace another custom shortcut
 using the same keys.
 
+### Desktop app (preview)
+
+The desktop app is a main window (history, dictionary, settings, setup) and an
+overlay that appears at the bottom of the screen while you dictate. It reads
+the same runtime files and runs the same controller as the shortcuts, so
+`Super+V` keeps working whether or not the app is open. It needs Node.js 24
+with npm and WebKitGTK 4.1 (`sudo pacman -S --needed nodejs npm webkit2gtk-4.1`).
+
+```bash
+make desktop     # builds ./vox-desktop in the checkout
+./vox-desktop
+```
+
+- Keep `vox-desktop` in the checkout: it runs the scripts next to it.
+- Closing the window keeps the app and the overlay running. Open it again from
+  the tray icon, or run `./vox-desktop` again: a second start only reopens the
+  window, so you can bind that command to a Cinnamon custom shortcut. Quit
+  from the tray menu.
+- The overlay never takes focus and lets every click through to the window
+  underneath. For now the GTK Flow Bar still appears next to it.
+
+To work on the interface without the engine, run `npm run dev` in
+`desktop/frontend`: in a browser it runs on a simulation. In the app, adding
+`?demo` to a page URL does the same.
+
 ## What happens during a dictation
 
 ```mermaid
