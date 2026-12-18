@@ -63,8 +63,8 @@ export function Overlay({ variant }: { variant: Variant }) {
         : { opacity: 0, y: 6, scale: 0.98, transition: { duration: 0.14, ease: SNAP } }
 
   return (
-    // The shadow is a drop-shadow on this wrapper, so it follows the card's clip (and its fold) instead of being cut by it.
-    <div data-theme="dark" className="flex flex-col items-center [filter:drop-shadow(0_12px_20px_rgb(0_0_0/0.55))]">
+    // No shadow: in the transparent overlay window WebKitGTK cuts a box-shadow at the window and draws a drop-shadow in blocks.
+    <div data-theme="dark" className="flex flex-col items-center">
       <AnimatePresence custom={last.current.state}>
         {visible && (
           <motion.div
