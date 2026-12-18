@@ -380,3 +380,24 @@ func TestMalformedTraceLinkIsIgnored(t *testing.T) {
 		}
 	}
 }
+
+func TestActiveEndsWhenRecorderStops(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := Active(dir); ok {
+		t.Fatal("Active reported a recording without state")
+	}
+	startFakeRecorder(t, dir, State{OutputPath: "/tmp/out.txt", AudioPath: filepath.Join(dir, "recording-1.wav")})
+	state, ok := Active(dir)
+	if !ok || state.AudioPath != filepath.Join(dir, "recording-1.wav") {
+		t.Fatalf("Active = %+v, %v", state, ok)
+	}
+	_ = syscall.Kill(-state.PID, syscall.SIGKILL)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, ok := Active(dir); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Active still reports a stopped recorder")
+		}
+	}
+}

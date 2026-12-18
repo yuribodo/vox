@@ -108,6 +108,17 @@ func (t Toggle) Cancel(ctx context.Context) (err error) {
 	return nil
 }
 
+// Active returns the recording in dir while its recorder still runs. Once
+// the second press stops pw-record it reports false, even though
+// recording.json stays until the transcript is delivered.
+func Active(dir string) (State, bool) {
+	state, err := readState(filepath.Join(dir, "recording.json"), dir)
+	if err != nil || validateRecorderProcess(state) != nil {
+		return State{}, false
+	}
+	return state, true
+}
+
 func (t Toggle) run(ctx context.Context, destination State) (string, error) {
 	if t.StateDir == "" {
 		t.StateDir = DefaultStateDir()

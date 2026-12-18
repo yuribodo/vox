@@ -47,6 +47,10 @@ changes. Results describe this repository at the version and date above.
   entries, stores no window titles, and is disabled by `VOX_HISTORY=0`. The
   history window deletes entries by ID and validates the target window ID
   before pasting through the same helper.
+- Live partial transcripts are written by the warm supervisor only while a
+  recording runs, atomically to `desktop-partial.json` (`0600`) in the private
+  runtime directory, and deleted when the recorder stops or the supervisor
+  exits. The audio sent for them goes only to the warm whisper-server.
 - Warm model servers (`vox warm`) run only after the runtime directory passes
   the same owner, type, and `0700` checks. whisper-server listens on
   `127.0.0.1` behind a random 128-bit path token. The supervisor sends the
