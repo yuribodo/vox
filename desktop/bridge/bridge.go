@@ -124,7 +124,7 @@ type Bridge struct {
 // directory.
 func New(scriptsDir string) *Bridge {
 	b := &Bridge{scripts: scriptsDir, runtimeDir: runtimeDir(), now: time.Now}
-	b.poll(context.Background(), func(Event) {})
+	b.poll(context.Background(), func(Event) {}) // the first poll only fills the snapshot; nobody listens yet
 	return b
 }
 
@@ -207,13 +207,19 @@ func (b *Bridge) DeleteHistory(ctx context.Context, id string) error {
 	if !historyID.MatchString(id) {
 		return errors.New("invalid history id")
 	}
-	_, err := b.python(ctx, "vox_history.py", "delete", id)
-	return err
+	path := historyFile(b.Snapshot().Config)
+	if path == "" {
+		return errors.New("history is disabled")
+	}
+	return deleteHistoryEntry(path, id)
 }
 
 func (b *Bridge) ClearHistory(ctx context.Context) error {
-	_, err := b.python(ctx, "vox_history.py", "clear")
-	return err
+	path := historyFile(b.Snapshot().Config)
+	if path == "" {
+		return nil
+	}
+	return clearHistoryFile(path)
 }
 
 // SetConfig writes key=value to ~/.config/vox/env, keeping every other line.
@@ -316,26 +322,20 @@ func (b *Bridge) readState() (StateEvent, string) {
 	return StateEvent{State: Idle}, ""
 }
 
-type historyEntry struct {
-	ID        string `json:"id"`
-	Timestamp string `json:"timestamp"`
-	Text      string `json:"text"`
-}
-
 func (b *Bridge) readHistory(ctx context.Context, path string) ([]Transcript, error) {
 	history := []Transcript{}
 	if path == "" {
 		return history, nil // disabled by VOX_HISTORY=0
 	}
-	out, err := b.python(ctx, "vox_history.py", "list")
+	if info, err := os.Lstat(filepath.Dir(path)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("refusing symlink history directory")
+	}
+	entries, err := readHistoryFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var entries []historyEntry
-	if err := json.Unmarshal(out, &entries); err != nil {
-		return nil, errors.New("vox_history.py list: unexpected output")
-	}
-	for _, e := range entries {
+	for i := len(entries) - 1; i >= 0; i-- { // newest first, like vox_history.py list
+		e := entries[i]
 		history = append(history, Transcript{ID: e.ID, At: e.Timestamp, Mode: "raw", Segments: []Segment{{K: "keep", T: e.Text}}})
 	}
 	return history, nil
@@ -380,26 +380,42 @@ func (b *Bridge) controller(args ...string) error {
 	return nil
 }
 
+// python runs a helper script with a python3 from a fixed, root-owned system
+// directory, never one found through PATH, where a writable directory such
+// as ~/.local/bin could put another program in its place.
 func (b *Bridge) python(ctx context.Context, script string, args ...string) ([]byte, error) {
+	interpreter, err := systemPython()
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "python3", append([]string{filepath.Join(b.scripts, script)}, args...)...)
-	cmd.Env = b.env()
-	out, err := cmd.Output()
+	out, err := exec.CommandContext(ctx, interpreter, append([]string{filepath.Join(b.scripts, script)}, args...)...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", script, args[0], err)
 	}
 	return out, nil
 }
 
-// env applies the env file like load_vox_env does, so the helpers see the
-// same VOX_HISTORY the controller sees. Variables already set win.
-func (b *Bridge) env() []string {
-	env := os.Environ()
-	for key, value := range b.Snapshot().Config {
-		if _, set := os.LookupEnv(key); !set {
-			env = append(env, key+"="+value)
+var pythonCandidates = []string{"/usr/bin/python3", "/usr/local/bin/python3"}
+
+// systemPython returns the first candidate whose file (after symlinks) and
+// directory are root-owned and not writable by group or others.
+func systemPython() (string, error) {
+	for _, path := range pythonCandidates {
+		real, err := filepath.EvalSymlinks(path)
+		if err == nil && rootOnly(real) && rootOnly(filepath.Dir(real)) {
+			return real, nil
 		}
 	}
-	return env
+	return "", errors.New("no trusted python3 in /usr/bin or /usr/local/bin")
+}
+
+func rootOnly(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0 && info.Mode().Perm()&0o022 == 0
 }
