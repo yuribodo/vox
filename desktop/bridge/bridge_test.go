@@ -93,7 +93,7 @@ func TestStateFollowsRuntimeFiles(t *testing.T) {
 			statusAt("done", "", now.Add(-time.Second))
 		}, StateEvent{State: Pasted, StartedAt: now.Add(-time.Second).UnixMilli()}},
 		{"pasted long ago", func() { statusAt("done", "", now.Add(-time.Minute)) }, StateEvent{State: Idle}},
-		{"error", func() { statusAt("error", "Nenhuma fala detectada", now) }, StateEvent{State: Error, StartedAt: now.UnixMilli(), Error: "Nenhuma fala detectada"}},
+		{"error", func() { statusAt("error", "Nenhuma fala detectada", now) }, StateEvent{State: Error, StartedAt: now.UnixMilli(), Error: "No speech detected. Nothing was pasted."}},
 		{"recording crashed", func() { statusAt("recording", "", now) }, StateEvent{State: Idle}},
 		{"cancelled", func() { statusAt("idle", "", now) }, StateEvent{State: Idle}},
 	}
@@ -273,13 +273,17 @@ func TestMicsAndActions(t *testing.T) {
 	must(t, b.Toggle())
 	must(t, b.PasteLast())
 	must(t, b.Cancel())
+	must(t, b.PasteAgain("0123456789abcdef0123456789abcdef", func() { t.Error("hid with the app not active") }))
+	if err := b.PasteAgain("../x", func() {}); err == nil {
+		t.Fatal("bad history id accepted")
+	}
 	must(t, b.SetMic("41"))
 	if err := b.SetMic("41; rm"); err == nil {
 		t.Fatal("bad mic id accepted")
 	}
 	data, err := os.ReadFile(filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "controller-args"))
 	must(t, err)
-	if want := "\n--paste-last\n--cancel\n--select-source 41\n"; string(data) != want {
+	if want := "\n--paste-last\n--cancel\n--paste-last 0123456789abcdef0123456789abcdef\n--select-source 41\n"; string(data) != want {
 		t.Fatalf("controller args = %q, want %q", data, want)
 	}
 

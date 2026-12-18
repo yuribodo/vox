@@ -299,7 +299,7 @@ function Footer({ s, compact = false }: { s: VoxSnapshot; compact?: boolean }) {
                 Retry
               </button>
               <button type="button" onClick={vox.dismiss} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-white/5">
-                Dismiss <Kbd keys="Esc" />
+                Dismiss
               </button>
             </>
           )}

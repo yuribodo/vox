@@ -199,21 +199,44 @@ func (b *Bridge) Toggle() error { return b.controller() }
 // ToggleAway is Toggle for a press inside the app. A dictation started
 // while one of the app's own windows is active would paste into it, so
 // hide (the main window) goes first and the take starts only once another
-// window is active, which then receives the text. Right after the hide the
-// window manager may have no active window yet, so that waits too.
+// window is active, which then receives the text.
 func (b *Bridge) ToggleAway(hide func()) error {
-	if s := b.Snapshot().State; s != Listening && s != Transcribing && b.activeWindowPID() == os.Getpid() {
-		hide()
-		for deadline := time.Now().Add(time.Second); ; time.Sleep(20 * time.Millisecond) {
-			if pid := b.activeWindowPID(); pid != os.Getpid() && pid != -1 {
-				break
-			}
-			if time.Now().After(deadline) {
-				return errors.New("no other window to dictate into")
-			}
+	if s := b.Snapshot().State; s != Listening && s != Transcribing {
+		if err := b.leaveApp(hide); err != nil {
+			return err
 		}
 	}
 	return b.controller()
+}
+
+// PasteAgain pastes the history entry with this id into the window that is
+// active once the app's own window is out of the way, as ToggleAway does.
+func (b *Bridge) PasteAgain(id string, hide func()) error {
+	if !historyID.MatchString(id) {
+		return errors.New("invalid history id")
+	}
+	if err := b.leaveApp(hide); err != nil {
+		return err
+	}
+	return b.controller("--paste-last", id)
+}
+
+// leaveApp hides the app's window when it is the active one and waits for
+// another window to become active. Right after the hide the window manager
+// may have no active window yet, so that waits too.
+func (b *Bridge) leaveApp(hide func()) error {
+	if b.activeWindowPID() != os.Getpid() {
+		return nil
+	}
+	hide()
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if pid := b.activeWindowPID(); pid != os.Getpid() && pid != -1 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("no other window to paste into")
+		}
+	}
 }
 
 // activeWindowPID asks xdotool, which the controller already uses to capture
@@ -389,9 +412,38 @@ func (b *Bridge) readState() (StateEvent, recording) {
 	case st.State == "done" && fresh:
 		return StateEvent{State: Pasted, StartedAt: at.UnixMilli()}, rec
 	case st.State == "error" && fresh:
-		return StateEvent{State: Error, StartedAt: at.UnixMilli(), Error: st.Message}, rec
+		return StateEvent{State: Error, StartedAt: at.UnixMilli(), Error: english(st.Message)}, rec
 	}
 	return StateEvent{State: Idle}, rec
+}
+
+// controllerErrors are vox-desktop-toggle.sh's error texts, written in
+// Portuguese for the GTK Flow Bar; the app's UI is in English.
+var controllerErrors = map[string]string{
+	"Nenhuma fala detectada":                          "No speech detected. Nothing was pasted.",
+	"Falha ao transcrever — áudio preservado":         "Transcription failed. The audio was kept.",
+	"Não consegui usar a gravação":                    "The recording could not be used.",
+	"Não consegui preparar o texto":                   "The text could not be prepared.",
+	"Compile o Vox primeiro: make build":              "Build Vox first: make build",
+	"Foque um campo de texto e tente de novo":         "Focus a text field and try again.",
+	"Histórico desativado":                            "History is off.",
+	"Histórico ilegível":                              "History could not be read.",
+	"Microfone não está mais disponível":              "That microphone is no longer available.",
+	"Não consegui cancelar a gravação":                "The recording could not be cancelled.",
+	"Não consegui colar":                              "Could not paste.",
+	"Não consegui iniciar o novo microfone":           "Could not start the new microphone.",
+	"Não consegui trocar o microfone":                 "Could not switch the microphone.",
+	"Nenhum microfone disponível":                     "No microphone available.",
+	"Nenhum texto salvo":                              "Nothing saved to paste.",
+	"Texto preservado: destino da janela foi perdido": "Text kept: the window it was for is gone.",
+	"Texto preservado: não foi possível colar":        "Text kept: it could not be pasted.",
+}
+
+func english(message string) string {
+	if en, ok := controllerErrors[message]; ok {
+		return en
+	}
+	return message
 }
 
 // readLive returns the text of desktop-partial.json, which the warm

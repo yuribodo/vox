@@ -159,6 +159,11 @@ def last(env: Mapping[str, str] = os.environ) -> str | None:
     return entries[-1]["text"] if entries else None
 
 
+def get(target_id: str, env: Mapping[str, str] = os.environ) -> str | None:
+    """Return the text of the entry with this id, or None when there is none."""
+    return next((entry["text"] for entry in read_entries(readable_file(env)) if entry["id"] == target_id), None)
+
+
 def list_entries(env: Mapping[str, str] = os.environ) -> list[dict[str, str]]:
     """Return entries newest first, each with a stable id."""
     return read_entries(readable_file(env))[::-1]
@@ -201,6 +206,8 @@ def main() -> int:
     subcommands = parser.add_subparsers(dest="command", required=True)
     subcommands.add_parser("append", help="save stdin as the newest transcript")
     subcommands.add_parser("last", help="print the newest transcript")
+    get_parser = subcommands.add_parser("get", help="print one entry's text by id")
+    get_parser.add_argument("id")
     subcommands.add_parser("list", help="print all entries as JSON, newest first")
     delete_parser = subcommands.add_parser("delete", help="delete one entry by id")
     delete_parser.add_argument("id")
@@ -217,6 +224,12 @@ def main() -> int:
             text = last()
             if text is None:
                 print("vox: history is empty", file=sys.stderr)
+                return EXIT_EMPTY
+            sys.stdout.buffer.write(text.encode("utf-8"))
+        elif args.command == "get":
+            text = get(args.id)
+            if text is None:
+                print("vox: no history entry with that id", file=sys.stderr)
                 return EXIT_EMPTY
             sys.stdout.buffer.write(text.encode("utf-8"))
         elif args.command == "list":

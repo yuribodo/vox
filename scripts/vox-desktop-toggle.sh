@@ -196,6 +196,7 @@ cancel_recording() {
   write_status "idle" "Gravação descartada"
 }
 
+# paste_last [ID]: the newest transcript, or the history entry with that id.
 paste_last() {
   local window_id last_file status=0
   # A recording owns the Flow Bar; an error status here would hide it mid-dictation.
@@ -209,7 +210,11 @@ paste_last() {
   last_file="$(mktemp "${runtime_root}/.desktop-paste-last.XXXXXX")"
   # Expanded now because last_file is local; also runs on an early set -e exit.
   trap "rm -f -- '$last_file'" EXIT
-  python3 "$history_script" last >"$last_file" 2>>"$command_log" || status=$?
+  if [[ $# -eq 1 ]]; then
+    python3 "$history_script" get "$1" >"$last_file" 2>>"$command_log" || status=$?
+  else
+    python3 "$history_script" last >"$last_file" 2>>"$command_log" || status=$?
+  fi
   if [[ "$status" -eq 0 ]] &&
     python3 "$paste_script" --window-id "$window_id" <"$last_file" 2>>"$command_log"; then
     write_status "done" "Texto inserido sem enviar"
@@ -246,8 +251,9 @@ if [[ "${1:-}" == "--history" ]]; then
 fi
 
 if [[ "${1:-}" == "--paste-last" ]]; then
-  [[ $# -eq 1 ]] || exit 2
-  paste_last
+  [[ $# -eq 1 || ( $# -eq 2 && "$2" =~ ^[0-9a-f]{32}$ ) ]] || exit 2
+  shift
+  paste_last "$@"
   exit $?
 fi
 

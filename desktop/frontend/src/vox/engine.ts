@@ -133,6 +133,8 @@ export class EngineVox {
   /** Pastes where the user was before the app, except setup's practice, which pastes into its own text area. */
   toggle = () => this.act("Toggle", this.practiceKnown !== null)
   cancel = () => this.act("Cancel")
+  /** Into the window the user was in before the app, which hides first, like toggle. */
+  pasteAgain = (id: string) => this.act("PasteAgain", id)
   setMic = (micId: string) => this.act("SetMic", micId)
   clearHistory = () => this.act("ClearHistory")
   /** The engine forgets a deleted transcript only once Undo is no longer offered. */

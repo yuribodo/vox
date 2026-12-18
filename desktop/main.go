@@ -50,6 +50,17 @@ func (a *App) Toggle(here bool) error {
 	}
 	return err
 }
+
+// PasteAgain pastes a history entry into the window that was active before
+// the app's, hiding the main window first like Toggle.
+func (a *App) PasteAgain(id string) error {
+	hidden := false
+	err := a.b.PasteAgain(id, func() { hidden = true; a.win.Hide() })
+	if err != nil && hidden {
+		a.win.Show()
+	}
+	return err
+}
 func (a *App) Cancel() error                                      { return a.b.Cancel() }
 func (a *App) SetMic(id string) error                             { return a.b.SetMic(id) }
 func (a *App) DeleteHistory(ctx context.Context, id string) error { return a.b.DeleteHistory(ctx, id) }
@@ -118,6 +129,17 @@ func main() {
 	})
 
 	ov := newOverlay(app)
+	esc := &escGrab{}
+	escPressed = func() {
+		if err := b.Cancel(); err != nil {
+			log.Printf("vox-desktop: Esc: %v", err)
+		}
+	}
+	follow := func() {
+		state := overlayState(b.Snapshot())
+		ov.update(state)
+		esc.set(state == bridge.Listening)
+	}
 
 	menu := app.NewMenu()
 	menu.Add("Open Vox").OnClick(func(*application.Context) { open() })
@@ -126,7 +148,7 @@ func main() {
 	app.SystemTray.New().SetIcon(icon).SetMenu(menu).OnClick(open)
 
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		ov.update(overlayState(b.Snapshot())) // Run emits only changes
+		follow() // Run emits only changes
 		// Tells the controller to leave the Flow Bar to this overlay (VOX_UI=app).
 		go func() {
 			if err := b.Announce(); err != nil {
@@ -136,7 +158,7 @@ func main() {
 		go b.Run(app.Context(), func(e bridge.Event) {
 			app.Event.Emit(e.Name, e.Data)
 			if e.Name == bridge.EventState || e.Name == bridge.EventConfig {
-				ov.update(overlayState(b.Snapshot()))
+				follow()
 			}
 		})
 	})
