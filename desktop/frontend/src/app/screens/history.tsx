@@ -23,7 +23,7 @@ export function HistoryScreen({ route, go }: { route: Route; go: (r: Route) => v
   const selected = list.find((t) => t.id === route.selected) ?? list[0]
 
   const select = (t?: Transcript) => t && go({ screen: "history", selected: t.id })
-  const paste = () => selected && toast(`Pasted again into the focused window`)
+  const paste = () => selected && vox.pasteAgain(selected.id)
   const copy = () => {
     if (!selected) return
     void navigator.clipboard?.writeText(cleanText(selected.segments)).catch(() => {})
@@ -150,10 +150,11 @@ export function HistoryScreen({ route, go }: { route: Route; go: (r: Route) => v
               <dl className="mt-8 grid grid-cols-[8.5rem_minmax(0,1fr)] border-t border-line text-[13px]">
                 {[
                   ["Pasted into", selected.app],
-                  ["Length", `${duration(selected.seconds)} · ${words(selected)} words`],
+                  ["Length", selected.seconds ? `${duration(selected.seconds)} · ${words(selected)} words` : `${words(selected)} words`],
                   ["Microphone", selected.mic],
                   ["Model", s.engine.model],
-                ].map(([k, v]) => (
+                  // The engine's history keeps only the text and the time; rows it has no value for stay out.
+                ].filter(([, v]) => v).map(([k, v]) => (
                   <div key={k} className="contents">
                     <dt className="border-b border-line py-2 text-muted">{k}</dt>
                     <dd className="border-b border-line py-2 text-ink-2">{v}</dd>

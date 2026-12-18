@@ -175,6 +175,11 @@ export class DemoVox {
   cancel = () => {
     if (this.snap.state === "listening") this.go("idle", { live: undefined })
   }
+  /** The app pastes it into the window behind; the demo shows the paste. */
+  pasteAgain = (id: string) => {
+    const t = this.snap.history.find((h) => h.id === id)
+    if (t && this.snap.state !== "listening" && this.snap.state !== "transcribing") this.go("pasted", { last: t })
+  }
   /** Setup's practice takes are pasted but not kept. */
   clearHistory = () => this.set({ history: [] })
   setPractice = (on: boolean) => {
